@@ -118,3 +118,12 @@ No local Minecraft install was found (~/Library/Application Support/minecraft mi
 
 ## Added later
 - `textures/render/oak_button_item.png`: 84x82, trimmed from https://minecraft.wiki/images/Oak_Button_%28item%29_JE2.png (the original was 300x300 with empty space around it). Used for the hanging button.
+
+## World textures (valley scene)
+
+Extracted from the Java Edition `client.jar` (`assets/minecraft/textures/block/`), unmodified 16x16 PNGs:
+cherry_log, cherry_log_top, cherry_leaves, pink_petals, pink_petals_stem, snow, grass_block_snow,
+tall_grass_top, tall_grass_bottom, fern, large_fern_top, large_fern_bottom, oxeye_daisy, cornflower,
+allium, azure_bluet, lily_of_the_valley, rose_bush_top, rose_bush_bottom, bush, leaf_litter,
+stripped_spruce_log, stripped_spruce_log_top, dark_oak_planks, dark_oak_log, dark_oak_log_top,
+calcite, tuff, coarse_dirt, podzol_top, podzol_side, mossy_cobblestone, stone_bricks, spruce_leaves.

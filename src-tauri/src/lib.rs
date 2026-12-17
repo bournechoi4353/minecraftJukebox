@@ -1,3 +1,4 @@
+mod display;
 mod spotify;
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use tauri::{
 const BUTTON: &str = "button";
 const PANEL: &str = "panel";
 /// Logical size of the drop-down panel window (must match tauri.conf.json).
-const PANEL_SIZE: (f64, f64) = (480.0, 400.0);
+const PANEL_SIZE: (f64, f64) = (1024.0, 576.0);
 /// How close (logical px) the button must be to a screen edge to snap onto it.
 const SNAP_DISTANCE: f64 = 24.0;
 
@@ -254,6 +255,7 @@ pub fn run() {
             toggle_panel,
             reset_button_position,
             quit,
+            display::panel_geometry,
             spotify::spotify_state,
             spotify::spotify_control,
             spotify::spotify_play,

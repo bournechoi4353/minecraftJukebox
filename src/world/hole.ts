@@ -1,0 +1,144 @@
+// Makes the panel behave like a hole cut through the monitor.
+//
+// The panel is a window in a wall, and the world sits behind it. Your eye is
+// assumed to be centred in front of the display, so a panel off to the side is
+// seen at an angle: you look *through* it sideways, up or down, exactly as you
+// would through a real hole (an off-axis or "Kooima" projection). Dragging the
+// panel across the screen swings the view and slides near things against far
+// ones. The hole's edges have depth, so its inner walls show at an angle too.
+
+import * as THREE from "three";
+import { LAYOUT } from "./world";
+
+/** The panel's place on its display, from the `panel_geometry` command (points and millimetres). */
+export type PanelGeometry = {
+  winX: number;
+  winY: number;
+  winW: number;
+  winH: number;
+  dispW: number;
+  dispH: number;
+  mmW: number;
+  mmH: number;
+};
+
+/** Where we assume your eye is, in mm from the display's centre: level with its upper middle, 60 cm away. */
+const EYE_MM = { x: 0, y: 40, z: 600 };
+/** How deep the hole's walls are, in blocks. */
+const REVEAL_DEPTH = 0.1;
+const MAX_SLANT = 0.6;
+
+/**
+ * Tangent of the angle from your eye to the centre of the hole, per axis. x > 0
+ * means your eye is to the right of the hole (so you look leftward through it);
+ * y > 0 means your eye is above it (you look down through it).
+ */
+export function slantFor(g: PanelGeometry, canvas: { left: number; top: number; width: number; height: number }) {
+  const mmX = g.mmW / g.dispW;
+  const mmY = g.mmH / g.dispH;
+  const cx = (g.winX + canvas.left + canvas.width / 2 - g.dispW / 2) * mmX;
+  const cy = (g.dispH / 2 - (g.winY + canvas.top + canvas.height / 2)) * mmY;
+  const clamp = (v: number) => Math.max(-MAX_SLANT, Math.min(MAX_SLANT, v));
+  return { x: clamp((EYE_MM.x - cx) / EYE_MM.z), y: clamp((EYE_MM.y - cy) / EYE_MM.z) };
+}
+
+export class HoleView {
+  /** The slant the view is easing toward, and where it is now. */
+  readonly target = new THREE.Vector2();
+  readonly slant = new THREE.Vector2();
+  readonly frame: THREE.Mesh;
+  private readonly rotation: THREE.Quaternion;
+  private readonly centre: THREE.Vector3;
+  private aspect = 16 / 9;
+  private settled = false;
+
+  constructor(frameMaterial: THREE.Material) {
+    const e = LAYOUT.eye;
+    this.rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(e.pitch, e.yaw, 0, "YXZ"));
+    // The hole sits straight ahead of the resting eye.
+    this.centre = new THREE.Vector3(e.x, e.y, e.z).add(
+      new THREE.Vector3(0, 0, -LAYOUT.hole.distance).applyQuaternion(this.rotation),
+    );
+    this.frame = new THREE.Mesh(new THREE.BufferGeometry(), frameMaterial);
+    this.frame.position.copy(this.centre);
+    this.frame.quaternion.copy(this.rotation);
+    this.frame.frustumCulled = false;
+    this.buildFrame();
+  }
+
+  private halfSize() {
+    const hh = LAYOUT.hole.distance * Math.tan(THREE.MathUtils.degToRad(LAYOUT.hole.vfov) / 2);
+    return { hw: hh * this.aspect, hh };
+  }
+
+  setAspect(aspect: number) {
+    if (Math.abs(aspect - this.aspect) < 1e-3) return;
+    this.aspect = aspect;
+    this.buildFrame();
+  }
+
+  setTarget(x: number, y: number, immediate = false) {
+    this.target.set(x, y);
+    if (immediate || !this.settled) {
+      this.slant.copy(this.target);
+      this.settled = true;
+    }
+  }
+
+  /** The hole's four inner walls (a window reveal), in the hole's own frame. */
+  private buildFrame() {
+    const { hw, hh } = this.halfSize();
+    const t = REVEAL_DEPTH;
+    const pos: number[] = [];
+    const nor: number[] = [];
+    const uv: number[] = [];
+    const light: number[] = [];
+    const idx: number[] = [];
+    const quad = (v: number[][], n: number[], uvs: number[][], ao: number[]) => {
+      const base = pos.length / 3;
+      v.forEach((p, i) => {
+        pos.push(...p);
+        nor.push(n[0] * 127, n[1] * 127, n[2] * 127);
+        uv.push(...uvs[i]);
+        light.push(ao[i] * 255, 0.8 * 255, 0, 0);
+      });
+      idx.push(base, base + 1, base + 2, base + 2, base + 3, base);
+    };
+    // Darker where the wall meets the glass, like the game's corner shading.
+    const lip = [0.55, 1, 1, 0.55];
+    quad([[-hw, -hh, 0], [-hw, -hh, -t], [-hw, hh, -t], [-hw, hh, 0]], [1, 0, 0], [[0, 0], [t, 0], [t, 2 * hh], [0, 2 * hh]], lip);
+    quad([[hw, -hh, -t], [hw, -hh, 0], [hw, hh, 0], [hw, hh, -t]], [-1, 0, 0], [[t, 0], [0, 0], [0, 2 * hh], [t, 2 * hh]], [1, 0.55, 0.55, 1]);
+    quad([[-hw, -hh, 0], [hw, -hh, 0], [hw, -hh, -t], [-hw, -hh, -t]], [0, 1, 0], [[0, 0], [2 * hw, 0], [2 * hw, t], [0, t]], [0.55, 0.55, 1, 1]);
+    quad([[-hw, hh, -t], [hw, hh, -t], [hw, hh, 0], [-hw, hh, 0]], [0, -1, 0], [[0, t], [2 * hw, t], [2 * hw, 0], [0, 0]], [1, 1, 0.55, 0.55]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.Int8BufferAttribute(nor, 3, true));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute("light", new THREE.Uint8BufferAttribute(light, 4, true));
+    g.setIndex(idx);
+    this.frame.geometry.dispose();
+    this.frame.geometry = g;
+  }
+
+  /** Ease toward the target slant and point the camera through the hole. */
+  update(camera: THREE.PerspectiveCamera, dt: number) {
+    const k = 1 - Math.exp(-dt * 9);
+    this.slant.lerp(this.target, k);
+
+    const D = LAYOUT.hole.distance;
+    const { hw, hh } = this.halfSize();
+    // Eye position relative to the hole centre, in the hole's frame.
+    const ex = this.slant.x * D;
+    const ey = this.slant.y * D;
+    camera.position.set(ex, ey, D).applyQuaternion(this.rotation).add(this.centre);
+    camera.quaternion.copy(this.rotation);
+    camera.updateMatrixWorld();
+
+    // Nothing pokes out in front of the glass: the near plane sits just in front of it.
+    const near = D * 0.98;
+    const f = near / D;
+    camera.near = near;
+    camera.projectionMatrix.makePerspective((-hw - ex) * f, (hw - ex) * f, (hh - ey) * f, (-hh - ey) * f, near, camera.far);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  }
+}
