@@ -32,6 +32,15 @@
   background: #000;
 }
 
+/* The game's GUI scale: bigger windows get a bigger GUI (see guiZoomFor). */
+.hud > *,
+.chat,
+.pager,
+.container,
+.mc-tooltip {
+  zoom: var(--gui-zoom, 1);
+}
+
 .world-canvas {
   display: block;
   width: 100%;

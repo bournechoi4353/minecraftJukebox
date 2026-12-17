@@ -57,8 +57,14 @@ export function HangingButton() {
 
   async function onContextMenu(e: React.MouseEvent) {
     e.preventDefault();
+    const fullscreen = await invoke<boolean>("fullscreen_state").catch(() => false);
     const menu = await Menu.new({
       items: [
+        {
+          id: "fullscreen",
+          text: fullscreen ? "Exit Full Screen" : "Full Screen",
+          action: () => void invoke("toggle_fullscreen"),
+        },
         {
           id: "reset",
           text: "Move Button Back to Top",

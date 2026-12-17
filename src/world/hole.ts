@@ -6,6 +6,10 @@
 // would through a real hole (an off-axis or "Kooima" projection). Dragging the
 // panel across the screen swings the view and slides near things against far
 // ones. The hole's edges have depth, so its inner walls show at an angle too.
+//
+// The mouse stands in for your head: point somewhere and the eye leans the
+// other way, so you peek toward the pointer. Leave the mouse alone and the eye
+// drifts slowly, like someone breathing, so the scene never looks like a photo.
 
 import * as THREE from "three";
 import { LAYOUT } from "./world";
@@ -25,21 +29,76 @@ export type PanelGeometry = {
 /** Where we assume your eye is, in mm from the display's centre: level with its upper middle, 60 cm away. */
 const EYE_MM = { x: 0, y: 40, z: 600 };
 /** How deep the hole's walls are, in blocks. */
-const REVEAL_DEPTH = 0.1;
+const REVEAL_DEPTH = 0.35;
+/** Light left where the hole's walls meet the glass (1 = none taken away). */
+const LIP_AO = 0.4;
 const MAX_SLANT = 0.6;
+/** How quickly the view catches up with the eye (per second). */
+const EASE = 6;
+
+/** How far the eye leans for the pointer: up to LOOK_MM, LOOK_GAIN mm per mm of pointer offset near the centre. */
+const LOOK_MM = 55;
+const LOOK_GAIN = 0.35;
+/** The idle drift (mm, seconds), and how long the mouse rests before it starts. */
+const SWAY = { x: 18, y: 8, px: 19, py: 27 };
+const SWAY_AFTER_MS = 2000;
+
+type Rect = { left: number; top: number; width: number; height: number };
 
 /**
  * Tangent of the angle from your eye to the centre of the hole, per axis. x > 0
  * means your eye is to the right of the hole (so you look leftward through it);
  * y > 0 means your eye is above it (you look down through it).
  */
-export function slantFor(g: PanelGeometry, canvas: { left: number; top: number; width: number; height: number }) {
+export function slantFor(g: PanelGeometry, canvas: Rect, eyeShift = { x: 0, y: 0 }) {
   const mmX = g.mmW / g.dispW;
   const mmY = g.mmH / g.dispH;
   const cx = (g.winX + canvas.left + canvas.width / 2 - g.dispW / 2) * mmX;
   const cy = (g.dispH / 2 - (g.winY + canvas.top + canvas.height / 2)) * mmY;
   const clamp = (v: number) => Math.max(-MAX_SLANT, Math.min(MAX_SLANT, v));
-  return { x: clamp((EYE_MM.x - cx) / EYE_MM.z), y: clamp((EYE_MM.y - cy) / EYE_MM.z) };
+  return {
+    x: clamp((EYE_MM.x + eyeShift.x - cx) / EYE_MM.z),
+    y: clamp((EYE_MM.y + eyeShift.y - cy) / EYE_MM.z),
+  };
+}
+
+/**
+ * Leans the eye for the pointer and adds the idle drift. Feed it the pointer
+ * (window points, or null when unknown) every frame; it returns the eye shift
+ * in mm for `slantFor`.
+ */
+export class HeadMotion {
+  private cursor: { x: number; y: number } | null = null;
+  private lastMove = -Infinity;
+  private time = 0;
+  private sway = 0;
+
+  setCursor(x: number, y: number, now: number) {
+    if (!this.cursor || Math.abs(x - this.cursor.x) + Math.abs(y - this.cursor.y) > 0.5) this.lastMove = now;
+    this.cursor = { x, y };
+  }
+
+  update(g: PanelGeometry, canvas: Rect, dt: number, now: number) {
+    this.time += dt;
+    const idle = now - this.lastMove > SWAY_AFTER_MS;
+    // Drift fades in gently and gets out of the way quickly once the mouse moves.
+    this.sway += ((idle ? 1 : 0) - this.sway) * (1 - Math.exp(-dt * (idle ? 0.6 : 4)));
+
+    let x = 0;
+    let y = 0;
+    if (this.cursor) {
+      // Pointer offset from the hole's centre, in mm (right and up are positive).
+      const ox = (this.cursor.x - (canvas.left + canvas.width / 2)) * (g.mmW / g.dispW);
+      const oy = (canvas.top + canvas.height / 2 - this.cursor.y) * (g.mmH / g.dispH);
+      // Lean away from the pointer, which turns the view toward it.
+      x = -LOOK_MM * Math.tanh((ox * LOOK_GAIN) / LOOK_MM);
+      y = -LOOK_MM * Math.tanh((oy * LOOK_GAIN) / LOOK_MM);
+    }
+    const t = this.time;
+    x += this.sway * SWAY.x * Math.sin((2 * Math.PI * t) / SWAY.px);
+    y += this.sway * SWAY.y * Math.sin((2 * Math.PI * t) / SWAY.py + 1.3);
+    return { x, y };
+  }
 }
 
 export class HoleView {
@@ -105,11 +164,12 @@ export class HoleView {
       idx.push(base, base + 1, base + 2, base + 2, base + 3, base);
     };
     // Darker where the wall meets the glass, like the game's corner shading.
-    const lip = [0.55, 1, 1, 0.55];
+    const a = LIP_AO;
+    const lip = [a, 1, 1, a];
     quad([[-hw, -hh, 0], [-hw, -hh, -t], [-hw, hh, -t], [-hw, hh, 0]], [1, 0, 0], [[0, 0], [t, 0], [t, 2 * hh], [0, 2 * hh]], lip);
-    quad([[hw, -hh, -t], [hw, -hh, 0], [hw, hh, 0], [hw, hh, -t]], [-1, 0, 0], [[t, 0], [0, 0], [0, 2 * hh], [t, 2 * hh]], [1, 0.55, 0.55, 1]);
-    quad([[-hw, -hh, 0], [hw, -hh, 0], [hw, -hh, -t], [-hw, -hh, -t]], [0, 1, 0], [[0, 0], [2 * hw, 0], [2 * hw, t], [0, t]], [0.55, 0.55, 1, 1]);
-    quad([[-hw, hh, -t], [hw, hh, -t], [hw, hh, 0], [-hw, hh, 0]], [0, -1, 0], [[0, t], [2 * hw, t], [2 * hw, 0], [0, 0]], [1, 1, 0.55, 0.55]);
+    quad([[hw, -hh, -t], [hw, -hh, 0], [hw, hh, 0], [hw, hh, -t]], [-1, 0, 0], [[t, 0], [0, 0], [0, 2 * hh], [t, 2 * hh]], [1, a, a, 1]);
+    quad([[-hw, -hh, 0], [hw, -hh, 0], [hw, -hh, -t], [-hw, -hh, -t]], [0, 1, 0], [[0, 0], [2 * hw, 0], [2 * hw, t], [0, t]], [a, a, 1, 1]);
+    quad([[-hw, hh, -t], [hw, hh, -t], [hw, hh, 0], [-hw, hh, 0]], [0, -1, 0], [[0, t], [2 * hw, t], [2 * hw, 0], [0, 0]], [1, 1, a, a]);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.Int8BufferAttribute(nor, 3, true));
@@ -122,7 +182,7 @@ export class HoleView {
 
   /** Ease toward the target slant and point the camera through the hole. */
   update(camera: THREE.PerspectiveCamera, dt: number) {
-    const k = 1 - Math.exp(-dt * 9);
+    const k = 1 - Math.exp(-dt * EASE);
     this.slant.lerp(this.target, k);
 
     const D = LAYOUT.hole.distance;

@@ -33,6 +33,15 @@ unsafe extern "C" {
     fn CGDisplayBounds(display: u32) -> CGRect;
     /// Physical size in millimetres, from the display's EDID.
     fn CGDisplayScreenSize(display: u32) -> CGSize;
+    fn CGEventCreate(source: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+    /// Global points, top-left origin.
+    fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CGPoint;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const std::ffi::c_void);
 }
 
 /// Millimetres per point when a display doesn't report a believable size.
@@ -94,5 +103,31 @@ pub fn panel_geometry(window: WebviewWindow) -> Option<PanelGeometry> {
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 pub fn panel_geometry(_window: WebviewWindow) -> Option<PanelGeometry> {
+    None
+}
+
+/// The mouse position relative to the window's top-left corner, in points,
+/// wherever the mouse is on screen (drives the look-around parallax).
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn cursor_in_panel(window: WebviewWindow) -> Option<(f64, f64)> {
+    let scale = window.scale_factor().ok()?;
+    let pos = window.outer_position().ok()?.to_logical::<f64>(scale);
+    // SAFETY: a NULL source is allowed; the event is released right after reading it.
+    let p = unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() {
+            return None;
+        }
+        let p = CGEventGetLocation(event);
+        CFRelease(event);
+        p
+    };
+    Some((p.x - pos.x, p.y - pos.y))
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn cursor_in_panel(_window: WebviewWindow) -> Option<(f64, f64)> {
     None
 }

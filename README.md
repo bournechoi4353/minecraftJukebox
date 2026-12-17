@@ -1,12 +1,14 @@
 # Minecraft Jukebox
 
-A small stone Minecraft button that floats near the top of your Mac screen. Click it and a jukebox room drops down to control Spotify.
+A small oak Minecraft button that floats near the top of your Mac screen. Click it and a hole opens below it, looking out from a deck on a cliff over a Minecraft valley at sunset, with a jukebox and bookshelves to control Spotify.
 
 ## How it works
 
 - **Tauri 2 (Rust) + React/TypeScript.** There are two windows: the floating button (`button.html`) and the drop-down panel (`panel.html`).
 - **Spotify control goes through AppleScript.** The app talks to the Spotify desktop app directly, so Premium isn't required. See `src-tauri/src/spotify.rs`.
-- **The button can be moved.** Drag it anywhere; it snaps to screen edges and remembers where it was. Right-click it to move it back to the top or to quit.
+- **The button can be moved.** Drag it anywhere; it snaps to screen edges and remembers where it was. Right-click it to go full screen, move it back to the top, or quit.
+- **The panel is a hole through your screen.** The view is drawn as if your eye were 60 cm in front of the display, so the panel's position on screen sets the angle you look through it (`src/world/hole.ts`). The mouse stands in for your head: the view turns slightly toward the pointer, and drifts slowly when the mouse rests.
+- **Full screen.** Press F11 (fn+F11 on most Macs) or ⌃⌘F in the panel, or use the button's right-click menu. The panel then covers the whole display, above the menu bar, and the button stays on top to close it. The GUI scales up like the game's automatic GUI scale.
 
 ## Run it
 

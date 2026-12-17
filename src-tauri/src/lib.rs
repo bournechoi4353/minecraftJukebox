@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
     time::Duration,
 };
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewWindow,
+    WindowEvent,
 };
 
 const BUTTON: &str = "button";
@@ -134,49 +135,122 @@ fn snap_and_save(app: &AppHandle) {
 
 // ---------- panel placement ----------
 
-/// Place the panel under the button (or above it if there's no room below).
+/// Full-screen mode: the panel covers the whole display the button is on.
+static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+/// Place the panel under the button (or above it if there's no room below), or
+/// over the button's whole display in full-screen mode. Works in logical points
+/// so it's right even when the windows sit on displays with different scaling.
 fn position_panel(app: &AppHandle) -> Direction {
     let (Some(button), Some(panel)) = (window(app, BUTTON), window(app, PANEL)) else {
         return Direction::Down;
     };
-    let (Ok(bpos), Ok(bsize), Ok(scale)) = (
+    let (Ok(bpos), Ok(bsize), Ok(bscale)) = (
         button.outer_position(),
         button.outer_size(),
         button.scale_factor(),
     ) else {
         return Direction::Down;
     };
-    let psize = LogicalSize::new(PANEL_SIZE.0, PANEL_SIZE.1).to_physical::<i32>(scale);
+    let bpos = bpos.to_logical::<f64>(bscale);
+    let bsize = bsize.to_logical::<f64>(bscale);
     let monitor = button
         .current_monitor()
         .ok()
         .flatten()
         .or_else(|| button.primary_monitor().ok().flatten());
 
-    let margin = (8.0 * scale) as i32;
-    let overlap = (6.0 * scale) as i32; // tuck the panel slightly under the button
-    let mut x = bpos.x + bsize.width as i32 / 2 - psize.width / 2;
-    let below = bpos.y + bsize.height as i32 - overlap;
-    let above = bpos.y - psize.height + overlap;
+    if FULLSCREEN.load(Ordering::SeqCst) {
+        if let Some(m) = monitor {
+            let s = m.scale_factor();
+            set_panel_size(&panel, m.size().to_logical::<f64>(s));
+            let _ = panel.set_position(m.position().to_logical::<f64>(s));
+        }
+        return Direction::Down;
+    }
+
+    let (pw, ph) = PANEL_SIZE;
+    set_panel_size(&panel, LogicalSize::new(pw, ph));
+    let margin = 8.0;
+    let overlap = 6.0; // tuck the panel slightly under the button
+    let mut x = bpos.x + bsize.width / 2.0 - pw / 2.0;
+    let below = bpos.y + bsize.height - overlap;
+    let above = bpos.y - ph + overlap;
     let mut dir = Direction::Down;
     let mut y = below;
 
-    if let Some(monitor) = monitor {
-        let area = monitor.work_area();
-        let (left, top) = (area.position.x, area.position.y);
+    if let Some(m) = monitor {
+        let s = m.scale_factor();
+        let area = m.work_area();
+        let (left, top) = (area.position.x as f64 / s, area.position.y as f64 / s);
         let (right, bottom) = (
-            left + area.size.width as i32,
-            top + area.size.height as i32,
+            left + area.size.width as f64 / s,
+            top + area.size.height as f64 / s,
         );
-        x = x.clamp(left + margin, (right - psize.width - margin).max(left + margin));
-        if below + psize.height > bottom && above >= top {
+        x = x.clamp(left + margin, (right - pw - margin).max(left + margin));
+        if below + ph > bottom && above >= top {
             dir = Direction::Up;
             y = above;
         }
     }
 
-    let _ = panel.set_position(PhysicalPosition::new(x, y));
+    let _ = panel.set_position(LogicalPosition::new(x, y));
     dir
+}
+
+/// Resize only when needed (resizing rebuilds the panel's render targets).
+fn set_panel_size(panel: &WebviewWindow, size: LogicalSize<f64>) {
+    let current = panel
+        .inner_size()
+        .ok()
+        .zip(panel.scale_factor().ok())
+        .map(|(sz, s)| sz.to_logical::<f64>(s));
+    let same = current.is_some_and(|c| (c.width - size.width).abs() < 1.0 && (c.height - size.height).abs() < 1.0);
+    if !same {
+        let _ = panel.set_size(size);
+    }
+}
+
+/// In full screen the panel sits above the menu bar and Dock, and the button above it.
+fn apply_window_levels(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let full = FULLSCREEN.load(Ordering::SeqCst);
+        // NSFloatingWindowLevel = 3; NSStatusWindowLevel = 25 (above the menu bar at 24).
+        let (panel_level, button_level) = if full { (26, 27) } else { (3, 3) };
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(p) = window(&handle, PANEL) {
+                set_level(&p, panel_level);
+            }
+            if let Some(b) = window(&handle, BUTTON) {
+                set_level(&b, button_level);
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_level(win: &WebviewWindow, level: isize) {
+    use objc2_app_kit::NSWindow;
+    if let Ok(ptr) = win.ns_window() {
+        // SAFETY: Tauri hands us a valid NSWindow pointer; this runs on the main thread.
+        let ns_window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        ns_window.setLevel(level);
+    }
+}
+
+fn set_fullscreen_mode(app: &AppHandle, on: bool) {
+    FULLSCREEN.store(on, Ordering::SeqCst);
+    apply_window_levels(app);
+    let visible = window(app, PANEL)
+        .and_then(|p| p.is_visible().ok())
+        .unwrap_or(false);
+    if visible {
+        position_panel(app);
+    } else if on {
+        open_panel(app);
+    }
 }
 
 pub(crate) fn open_panel(app: &AppHandle) {
@@ -227,6 +301,16 @@ fn reset_button_position(app: AppHandle) {
 }
 
 #[tauri::command]
+fn fullscreen_state() -> bool {
+    FULLSCREEN.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+fn toggle_fullscreen(app: AppHandle) {
+    set_fullscreen_mode(&app, !FULLSCREEN.load(Ordering::SeqCst));
+}
+
+#[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
 }
@@ -255,7 +339,10 @@ pub fn run() {
             toggle_panel,
             reset_button_position,
             quit,
+            fullscreen_state,
+            toggle_fullscreen,
             display::panel_geometry,
+            display::cursor_in_panel,
             spotify::spotify_state,
             spotify::spotify_control,
             spotify::spotify_play,

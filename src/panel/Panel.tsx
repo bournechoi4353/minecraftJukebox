@@ -10,7 +10,7 @@ import { WorldView, type HoverInfo, type ShelfSlot, type Target } from "../world
 import { LAYOUT } from "../world/world";
 import { ShelfView } from "./ShelfView";
 import { Hud } from "./Hud";
-import { Tooltip, tooltipStyle } from "./Tooltip";
+import { guiZoom, Tooltip, tooltipStyle } from "./Tooltip";
 
 type Direction = "down" | "up";
 
@@ -27,6 +27,7 @@ export function Panel() {
   const [hover, setHover] = useState<HoverInfo>(null);
   const [page, setPage] = useState(0);
   const [hudVisible, setHudVisible] = useState(true);
+  const [zoom, setZoom] = useState(guiZoom);
   const hudTimer = useRef(0);
   const portal = useRef<HTMLDivElement>(null);
   // Each open/close bumps this so a stale close timer can't hide a reopened panel.
@@ -63,16 +64,25 @@ export function Panel() {
     });
     const unClose = listen("panel:close", close);
     const onKey = (e: KeyboardEvent) => {
+      // F11 like the game (fn+F11 on most Macs), or the usual Mac shortcut ⌃⌘F.
+      if (e.key === "F11" || (e.key.toLowerCase() === "f" && e.metaKey && e.ctrlKey)) {
+        e.preventDefault();
+        void invoke("toggle_fullscreen");
+        return;
+      }
       if (e.key !== "Escape") return;
       // Esc closes an open bookshelf first (like closing a chest), then the panel.
       if (shelfRef.current) setShelf(null);
       else close();
     };
+    const onResize = () => setZoom(guiZoom());
     window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
     return () => {
       void unOpen.then((f) => f());
       void unClose.then((f) => f());
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
     };
   }, [close, wakeHud]);
 
@@ -152,6 +162,7 @@ export function Panel() {
         <div
           className="portal"
           ref={portal}
+          style={{ "--gui-zoom": zoom } as React.CSSProperties}
           onPointerMove={() => wakeHud()}
           onPointerLeave={() => wakeHud(600)}
         >

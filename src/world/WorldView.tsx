@@ -9,7 +9,7 @@ import { loadBlockTextures, pixelTexture, WaterTexture } from "./textures";
 import { createOpenWater, createSky, SKY_RADIUS } from "./sky";
 import { blockMaterial, distantMaterial, shadowCasterMaterial, shared, SUN_DIR, waterMaterial } from "./shaders";
 import { buildDistantTerrain } from "./distant";
-import { HoleView, slantFor, type PanelGeometry } from "./hole";
+import { HeadMotion, HoleView, slantFor, type PanelGeometry } from "./hole";
 import { createPost } from "./post";
 
 export type ShelfSlot = { look: "bookshelf" | "empty"; glint?: boolean };
@@ -27,6 +27,12 @@ type Props = {
 
 const REACH = 32;
 const SHADOW_SIZE = 4096;
+/**
+ * Most pixels we render per frame. The normal panel at 2x fits; full screen on
+ * a 2x display doesn't (it would run at ~27 fps), so it renders at 1x and is
+ * doubled up pixel for pixel, like playing at 1080p on a 4K screen.
+ */
+const PIXEL_BUDGET = 3_000_000;
 
 /** Minecraft's note particle colour for a pitch 0–24. */
 function noteColor(pitch: number): THREE.Color {
@@ -270,6 +276,10 @@ async function createEngine(canvas: HTMLCanvasElement) {
 
   const resize = (w: number, h: number) => {
     if (w === 0 || h === 0) return;
+    const dpr = Math.min(2, window.devicePixelRatio);
+    const ratio = w * h * dpr * dpr <= PIXEL_BUDGET ? dpr : Math.max(1, Math.floor(Math.sqrt(PIXEL_BUDGET / (w * h))));
+    renderer.setPixelRatio(ratio);
+    canvas.style.imageRendering = ratio < dpr ? "pixelated" : "";
     renderer.setSize(w, h, false);
     post.setSize(w, h);
     camera.aspect = w / h;
@@ -369,6 +379,7 @@ function targetAt(x: number, y: number, z: number): Target | null {
 export function WorldView({ active, playing, artworkUrl, shelves, onHover, onClick }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<Engine | null>(null);
+  const refreshGeometryRef = useRef<(immediate?: boolean) => Promise<void>>(async () => {});
   const props = useRef({ active, playing, shelves, artworkUrl, onHover, onClick });
   props.current = { active, playing, shelves, artworkUrl, onHover, onClick };
 
@@ -380,59 +391,83 @@ export function WorldView({ active, playing, artworkUrl, shelves, onHover, onCli
     let last = performance.now();
     let observer: ResizeObserver | null = null;
 
+    // Where the panel is on screen, and where the mouse is, decide the angle you see the world at.
+    let geometry: PanelGeometry | null = null;
+    let rect = canvas.getBoundingClientRect();
+    const head = new HeadMotion();
+    let polling = false;
+    let lastPoll = 0;
+    let snap = true;
+
+    const refreshGeometry = async (immediate = false) => {
+      const g = await invoke<PanelGeometry | null>("panel_geometry").catch(() => null);
+      if (!g) return;
+      geometry = g;
+      rect = canvas.getBoundingClientRect();
+      if (immediate) snap = true;
+    };
+    refreshGeometryRef.current = refreshGeometry;
+
+    /** The mouse anywhere on screen, relative to this window (one request at a time, ~30 Hz). */
+    const pollCursor = (now: number) => {
+      if (polling || now - lastPoll < 33) return;
+      polling = true;
+      lastPoll = now;
+      void invoke<[number, number] | null>("cursor_in_panel")
+        .then((c) => c && head.setCursor(c[0], c[1], performance.now()))
+        .catch(() => {})
+        .finally(() => (polling = false));
+    };
+
     createEngine(canvas)
       .then((engine) => {
         if (disposed) return;
         engineRef.current = engine;
         engine.setShelves(props.current.shelves);
         engine.setArtwork(props.current.artworkUrl);
-        observer = new ResizeObserver(() => engine.resize(canvas.clientWidth, canvas.clientHeight));
+        observer = new ResizeObserver(() => {
+          engine.resize(canvas.clientWidth, canvas.clientHeight);
+          void refreshGeometry();
+        });
         observer.observe(canvas);
         engine.resize(canvas.clientWidth, canvas.clientHeight);
-        void refreshSlant(true);
+        void refreshGeometry(true);
         const loop = (now: number) => {
           raf = requestAnimationFrame(loop);
           const dt = Math.min(0.1, (now - last) / 1000);
           last = now;
-          if (props.current.active) engine.step(dt, props.current.playing);
+          if (!props.current.active) return;
+          pollCursor(now);
+          if (geometry) {
+            const s = slantFor(geometry, rect, head.update(geometry, rect, dt, now));
+            engine.hole.setTarget(s.x, s.y, snap);
+            snap = false;
+          }
+          engine.step(dt, props.current.playing);
         };
         raf = requestAnimationFrame(loop);
       })
       .catch((e) => console.error("[world] failed to start", e));
 
-    // Where the panel is on screen decides the angle you see the world at.
-    const refreshSlant = async (immediate = false) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      const g = await invoke<PanelGeometry | null>("panel_geometry").catch(() => null);
-      if (!g) return;
-      const r = canvas.getBoundingClientRect();
-      const s = slantFor(g, r);
-      engine.hole.setTarget(s.x, s.y, immediate);
-    };
-    const unMoved = getCurrentWindow().onMoved(() => void refreshSlant());
+    const win = getCurrentWindow();
+    const unMoved = win.onMoved(() => void refreshGeometry());
+    const unResized = win.onResized(() => void refreshGeometry());
 
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
       observer?.disconnect();
       void unMoved.then((f) => f());
+      void unResized.then((f) => f());
       engineRef.current?.renderer.dispose();
     };
   }, []);
 
   useEffect(() => engineRef.current?.setShelves(shelves), [shelves]);
   useEffect(() => engineRef.current?.setArtwork(artworkUrl), [artworkUrl]);
+  // The panel may have moved (or gone full screen) while it was hidden.
   useEffect(() => {
-    if (!active || !engineRef.current) return;
-    const canvas = canvasRef.current!;
-    void invoke<PanelGeometry | null>("panel_geometry")
-      .then((g) => {
-        if (!g || !engineRef.current) return;
-        const s = slantFor(g, canvas.getBoundingClientRect());
-        engineRef.current.hole.setTarget(s.x, s.y, true);
-      })
-      .catch(() => {});
+    if (active) void refreshGeometryRef.current(true);
   }, [active]);
 
   const pick = (e: React.PointerEvent | React.MouseEvent): Target | null => {
