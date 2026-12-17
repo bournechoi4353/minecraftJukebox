@@ -19,4 +19,4 @@ You'll need Rust (`brew install rustup && rustup default stable`) and the Spotif
 
 ## Assets
 
-The Minecraft textures, sounds and the Monocraft font go in `assets/minecraft/`, which Vite serves as the public folder. They belong to Mojang, so the folder is git-ignored. `assets/minecraft/SOURCES.md` lists where each file came from.
+The Minecraft textures, sounds and the Monocraft font go in `assets/minecraft/`, which Vite serves as the public folder. They belong to Mojang. They are committed because this repo is private; if the repo is ever made public, remove them and add the folder to `.gitignore`. `assets/minecraft/SOURCES.md` lists where each file came from.
