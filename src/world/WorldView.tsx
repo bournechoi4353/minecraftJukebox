@@ -7,7 +7,8 @@ import { BOUNDS, generateWorld, LAYOUT, World } from "./world";
 import { meshFaces, meshWorld, type MeshBuffers, type MeshData } from "./mesher";
 import { loadBlockTextures, pixelTexture, WaterTexture } from "./textures";
 import { createOpenWater, createSky, SKY_RADIUS } from "./sky";
-import { blockMaterial, distantMaterial, shadowCasterMaterial, shared, SUN_DIR, waterMaterial } from "./shaders";
+import { applyDaylight, blockMaterial, distantMaterial, shadowCasterMaterial, shared, waterMaterial } from "./shaders";
+import { daylightAt, skyClock, type Daylight } from "./daylight";
 import { buildDistantTerrain } from "./distant";
 import { HeadMotion, HoleView, slantFor, type PanelGeometry } from "./hole";
 import { createPost } from "./post";
@@ -27,6 +28,8 @@ type Props = {
 
 const REACH = 32;
 const SHADOW_SIZE = 4096;
+/** Redraw the shadow map once the sun (or moon) has moved this far (radians; ~0.15°, about 40 s). */
+const SHADOW_STEP = 0.0026;
 /**
  * Most pixels we render per frame. The normal panel at 2x fits; full screen on
  * a 2x display doesn't (it would run at ~27 fps), so it renders at 1x and is
@@ -65,7 +68,7 @@ async function createEngine(canvas: HTMLCanvasElement) {
   scene.background = new THREE.Color(0x000000);
   const camera = new THREE.PerspectiveCamera(LAYOUT.hole.vfov, 16 / 9, 1, SKY_RADIUS * 1.5);
 
-  const [{ textures, averages }, water, sky, noteTexture] = await Promise.all([
+  const [{ textures, averages }, water, { sky, moons }, noteTexture] = await Promise.all([
     loadBlockTextures(),
     WaterTexture.load(),
     createSky(),
@@ -120,17 +123,24 @@ async function createEngine(canvas: HTMLCanvasElement) {
   scene.add(distant);
   scene.add(createOpenWater(water3d));
 
-  // ---------- the sun's shadow map (the scene never changes, so it's drawn once) ----------
+  // ---------- shadows from the sun or moon ----------
+  // The world never changes, so the shadow map is only redrawn when the light has moved.
 
   const shadowTarget = new THREE.WebGLRenderTarget(SHADOW_SIZE, SHADOW_SIZE);
   shadowTarget.depthTexture = new THREE.DepthTexture(SHADOW_SIZE, SHADOW_SIZE, THREE.FloatType);
   const lightCam = new THREE.OrthographicCamera();
-  {
+  const shadowDir = new THREE.Vector3();
+  const shadowBias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+  const renderShadows = (dir: THREE.Vector3) => {
+    shadowDir.copy(dir);
     // Cover the part of the voxel world you can see.
     const min = new THREE.Vector3(BOUNDS.minX, BOUNDS.minY, BOUNDS.minZ);
     const max = new THREE.Vector3(BOUNDS.maxX + 1, BOUNDS.maxY + 1, BOUNDS.maxZ + 1);
     const centre = min.clone().add(max).multiplyScalar(0.5);
-    lightCam.position.copy(centre).addScaledVector(SUN_DIR, 2000);
+    lightCam.position.copy(centre).addScaledVector(dir, 2000);
+    // Straight overhead, "up" can't be +y.
+    lightCam.up.set(0, 1, 0);
+    if (Math.abs(dir.y) > 0.99) lightCam.up.set(0, 0, -1);
     lightCam.lookAt(centre);
     lightCam.updateMatrixWorld();
     const box = new THREE.Box3();
@@ -163,18 +173,32 @@ async function createEngine(canvas: HTMLCanvasElement) {
     parent.add(terrain);
     for (const [mesh, mat] of swapped) mesh.material = mat;
 
-    const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-    shared.uShadowMatrix.value.copy(bias).multiply(lightCam.projectionMatrix).multiply(lightCam.matrixWorldInverse);
+    shared.uShadowMatrix.value.copy(shadowBias).multiply(lightCam.projectionMatrix).multiply(lightCam.matrixWorldInverse);
     shared.uShadowMap.value = shadowTarget.depthTexture;
     shared.uShadowTexel.value = 1 / SHADOW_SIZE;
-  }
+  };
+
+  // ---------- the time of day ----------
+
+  const clock = skyClock();
+  let daylight: Daylight = daylightAt(clock());
+  let sinceDaylight = 0;
+  // The very first shadow map, drawn while the GPU is still setting up, sometimes
+  // comes out missing the trees' shadows, so it's drawn again once frames are flowing.
+  let shadowsSettled = false;
+  const updateDaylight = () => {
+    daylight = daylightAt(clock());
+    applyDaylight(daylight, moons);
+    if (!shadowsSettled || shadowDir.angleTo(daylight.lightDir) > SHADOW_STEP) renderShadows(daylight.lightDir);
+  };
+  updateDaylight();
 
   // ---------- the hole ----------
 
   const frameTex = textures.get("dark_oak_planks")!.clone();
   frameTex.wrapS = frameTex.wrapT = THREE.RepeatWrapping;
   frameTex.needsUpdate = true;
-  const hole = new HoleView(blockMaterial({ map: frameTex }));
+  const hole = new HoleView(blockMaterial({ map: frameTex, fill: true }));
   scene.add(hole.frame);
 
   // ---------- the bookshelves (meshed separately so they can change with the library) ----------
@@ -290,6 +314,13 @@ async function createEngine(canvas: HTMLCanvasElement) {
   const step = (dt: number, playing: boolean) => {
     elapsed += dt;
     shared.uTime.value = elapsed;
+    // The sky moves slowly; a few updates a second is plenty.
+    sinceDaylight += dt;
+    if (sinceDaylight > 0.25) {
+      sinceDaylight = 0;
+      updateDaylight();
+      shadowsSettled = true;
+    }
     water.update(elapsed);
     hole.update(camera, dt);
     post.opening.copy(hole.opening);
@@ -315,7 +346,7 @@ async function createEngine(canvas: HTMLCanvasElement) {
         particles.splice(i, 1);
       }
     }
-    post.render(dt);
+    post.render(dt, daylight);
   };
 
   return { renderer, camera, world, hole, step, resize, setShelves, setArtwork, outline };

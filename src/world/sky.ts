@@ -4,25 +4,34 @@ import * as THREE from "three";
 import { loadImage } from "./textures";
 import { BOUNDS, WATER_LEVEL } from "./world";
 import { skyMaterial } from "./shaders";
+import { MOON_TEXTURES } from "./daylight";
 
 export const SKY_RADIUS = 2500;
 
-export async function createSky(): Promise<THREE.Mesh> {
-  const img = await loadImage("/textures/environment/sun.png");
+/** A sun or moon texture: pixel-sharp, added onto the sky. */
+async function celestialTexture(path: string): Promise<THREE.Texture> {
+  const img = await loadImage(path);
   const c = document.createElement("canvas");
   c.width = img.width;
   c.height = img.height;
   c.getContext("2d")!.drawImage(img, 0, 0);
-  const sunTex = new THREE.CanvasTexture(c);
-  sunTex.colorSpace = THREE.SRGBColorSpace;
-  sunTex.magFilter = THREE.NearestFilter;
-  sunTex.minFilter = THREE.LinearFilter;
-  sunTex.generateMipmaps = false;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
 
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(SKY_RADIUS, 48, 24), skyMaterial(sunTex));
-  mesh.renderOrder = -10;
-  mesh.frustumCulled = false;
-  return mesh;
+/** The sky dome, and the moon's eight phases (see daylight.ts). */
+export async function createSky(): Promise<{ sky: THREE.Mesh; moons: THREE.Texture[] }> {
+  const [sunTex, ...moons] = await Promise.all(
+    ["/textures/environment/sun.png", ...MOON_TEXTURES].map(celestialTexture),
+  );
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(SKY_RADIUS, 48, 24), skyMaterial(sunTex));
+  sky.renderOrder = -10;
+  sky.frustumCulled = false;
+  return { sky, moons };
 }
 
 const SEA_EXTENT = 4000;

@@ -283,6 +283,35 @@ fn close_panel_if_unfocused(app: &AppHandle) {
     }
 }
 
+/// Close the windowed panel on any click in another app (or the desktop).
+///
+/// Focus alone isn't reliable for this: as an accessory app the panel often
+/// never becomes key, so it never "loses" focus either. A global monitor sees
+/// every mouse-down delivered to other apps (no permission needed for mouse
+/// events); clicks on our own windows never reach it.
+#[cfg(target_os = "macos")]
+fn close_on_outside_clicks(app: &AppHandle) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask};
+    use std::ptr::NonNull;
+
+    let handle = app.clone();
+    let block = RcBlock::new(move |_event: NonNull<NSEvent>| {
+        if FULLSCREEN.load(Ordering::SeqCst) {
+            return;
+        }
+        if window(&handle, PANEL)
+            .and_then(|p| p.is_visible().ok())
+            .unwrap_or(false)
+        {
+            close_panel(&handle);
+        }
+    });
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    // The monitor lives as long as the app.
+    std::mem::forget(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block));
+}
+
 // ---------- commands ----------
 
 #[tauri::command]
@@ -375,6 +404,8 @@ pub fn run() {
             if let Some(panel) = window(&handle, PANEL) {
                 float_everywhere(&panel);
             }
+            #[cfg(target_os = "macos")]
+            close_on_outside_clicks(&handle);
             Ok(())
         })
         .on_window_event(|win, event| {

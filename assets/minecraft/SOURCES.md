@@ -127,3 +127,16 @@ tall_grass_top, tall_grass_bottom, fern, large_fern_top, large_fern_bottom, oxey
 allium, azure_bluet, lily_of_the_valley, rose_bush_top, rose_bush_bottom, bush, leaf_litter,
 stripped_spruce_log, stripped_spruce_log_top, dark_oak_planks, dark_oak_log, dark_oak_log_top,
 calcite, tuff, coarse_dirt, podzol_top, podzol_side, mossy_cobblestone, stone_bricks, spruce_leaves.
+
+Moon phases, for the night sky:
+
+| File | Source | Size |
+|---|---|---|
+| textures/environment/moon/first_quarter.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/first_quarter.png) | 32x32 PNG |
+| textures/environment/moon/full_moon.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/full_moon.png) | 32x32 PNG |
+| textures/environment/moon/new_moon.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/new_moon.png) | 32x32 PNG |
+| textures/environment/moon/third_quarter.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/third_quarter.png) | 32x32 PNG |
+| textures/environment/moon/waning_crescent.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/waning_crescent.png) | 32x32 PNG |
+| textures/environment/moon/waning_gibbous.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/waning_gibbous.png) | 32x32 PNG |
+| textures/environment/moon/waxing_crescent.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/waxing_crescent.png) | 32x32 PNG |
+| textures/environment/moon/waxing_gibbous.png | Client jar 26.4 (assets/minecraft/textures/environment/celestial/moon/waxing_gibbous.png) | 32x32 PNG |

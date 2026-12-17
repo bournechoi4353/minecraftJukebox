@@ -1,31 +1,31 @@
-// "Shader pack" lighting for the voxel world: a low golden-hour sun with soft
+// "Shader pack" lighting for the voxel world: a sun (or moon) with soft
 // shadows, sky light and lantern light, foliage that glows when backlit and
 // sways in the wind, aerial haze that fades into the sky, reflective water, and
-// a sky with a square sun and drifting clouds. Everything renders in linear HDR;
-// the post-processing chain tone-maps it at the end.
+// a sky with the square sun and moon, stars and drifting clouds. The time of
+// day (daylight.ts) sets the colours. Everything renders in linear HDR; the
+// post-processing chain tone-maps it at the end.
 
 import * as THREE from "three";
-
-// ---------- the time of day ----------
-
-const deg = THREE.MathUtils.degToRad;
-/** Golden hour: the sun low over the far end of the valley, a little left of centre. */
-const SUN_AZIMUTH = deg(-35); // negative = left of straight ahead (−z)
-const SUN_ELEVATION = deg(9);
-
-export const SUN_DIR = new THREE.Vector3(
-  Math.sin(SUN_AZIMUTH) * Math.cos(SUN_ELEVATION),
-  Math.sin(SUN_ELEVATION),
-  -Math.cos(SUN_AZIMUTH) * Math.cos(SUN_ELEVATION),
-).normalize();
+import type { Daylight } from "./daylight";
 
 const lin = (r: number, g: number, b: number, k = 1) => new THREE.Vector3(r * k, g * k, b * k);
 
 /** Shared by every material, so changing one value relights the whole scene. */
 export const shared = {
   uTime: { value: 0 },
-  uSunDir: { value: SUN_DIR },
+  /** The light that lights the world (sun by day, moon by night) and its colour. */
+  uSunDir: { value: new THREE.Vector3(-0.56, 0.16, -0.81).normalize() },
   uSunColor: { value: lin(1.0, 0.52, 0.22, 4.2) },
+  /** Where the sun actually is, and the glow around it in the sky. */
+  uSunPos: { value: new THREE.Vector3(-0.56, 0.16, -0.81).normalize() },
+  uGlow: { value: lin(1.0, 0.52, 0.22, 4.2) },
+  uSunDisc: { value: lin(1.0, 0.52, 0.22, 4.2) },
+  uMoonPos: { value: new THREE.Vector3(0.56, -0.16, 0.81).normalize() },
+  uMoonDisc: { value: lin(2.2, 2.3, 2.5) },
+  uMoonGlow: { value: lin(0, 0, 0) },
+  uMoonTex: { value: null as THREE.Texture | null },
+  uNight: { value: 0 },
+  uStarRotation: { value: new THREE.Matrix3() },
   uSkyAmbient: { value: lin(0.36, 0.42, 0.62, 0.85) },
   uGroundAmbient: { value: lin(0.34, 0.24, 0.17, 0.5) },
   uBlockColor: { value: lin(1.0, 0.62, 0.3, 2.4) },
@@ -41,11 +41,37 @@ export const shared = {
   uShadowTexel: { value: 1 / 4096 },
 };
 
+/** Relight the scene for a time of day. */
+export function applyDaylight(d: Daylight, moonTextures: THREE.Texture[]) {
+  const set = (v: THREE.Vector3, c: [number, number, number]) => v.set(c[0], c[1], c[2]);
+  shared.uSunDir.value.copy(d.lightDir);
+  set(shared.uSunColor.value, d.lightColor);
+  shared.uSunPos.value.copy(d.sunPos);
+  set(shared.uGlow.value, d.glow);
+  set(shared.uSunDisc.value, d.sunDisc);
+  shared.uMoonPos.value.copy(d.moonPos);
+  set(shared.uMoonDisc.value, d.moonDisc);
+  set(shared.uMoonGlow.value, d.moonGlow);
+  shared.uMoonTex.value = moonTextures[d.moonPhase] ?? null;
+  shared.uNight.value = d.night;
+  shared.uStarRotation.value.copy(d.starRotation);
+  set(shared.uSkyAmbient.value, d.ambient);
+  set(shared.uGroundAmbient.value, d.ground);
+  set(shared.uZenith.value, d.zenith);
+  set(shared.uHorizon.value, d.horizon);
+  set(shared.uHorizonSun.value, d.horizonSun);
+  shared.uFogDensity.value = d.fog;
+}
+
 // ---------- GLSL ----------
 
 const ATMOSPHERE = /* glsl */ `
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform vec3 uSunPos;
+uniform vec3 uGlow;
+uniform vec3 uMoonPos;
+uniform vec3 uMoonGlow;
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform vec3 uHorizonSun;
@@ -55,18 +81,21 @@ uniform float uFogBase;
 uniform float uFar;
 
 // The sky's colour in a direction (no sun disc or clouds): deep blue overhead,
-// a warm glow toward the sun on the horizon, dusty pink away from it.
+// a warm glow toward the sun on the horizon, dusty pink away from it, and a
+// faint halo around the moon at night.
 vec3 skyColor(vec3 dir, float glow) {
-  float mu = dot(dir, uSunDir);
+  float mu = dot(dir, uSunPos);
   vec2 flat_ = normalize(dir.xz + vec2(1e-5));
-  float toward = dot(flat_, normalize(uSunDir.xz)) * 0.5 + 0.5;
+  float toward = dot(flat_, normalize(uSunPos.xz + vec2(1e-5))) * 0.5 + 0.5;
   vec3 horizon = mix(uHorizon, uHorizonSun, pow(toward, 3.0));
   float y = max(dir.y, 0.0);
   vec3 col = mix(horizon, uZenith, pow(y, 0.45));
   // Below the horizon the haze keeps its horizon colour, a little darker.
   col = mix(col, horizon * 0.8, smoothstep(0.0, -0.25, dir.y));
   float m = max(mu, 0.0);
-  col += uSunColor * glow * (0.025 * pow(m, 6.0) + 0.07 * pow(m, 40.0) + 0.4 * pow(m, 600.0));
+  col += uGlow * glow * (0.025 * pow(m, 6.0) + 0.07 * pow(m, 40.0) + 0.4 * pow(m, 600.0));
+  float mm = max(dot(dir, uMoonPos), 0.0);
+  col += uMoonGlow * glow * (0.3 * pow(mm, 8.0) + 1.5 * pow(mm, 200.0));
   return col;
 }
 vec3 skyColor(vec3 dir) { return skyColor(dir, 1.0); }
@@ -221,8 +250,15 @@ void main() {
 
   float up = N.y * 0.5 + 0.5;
   vec3 ambient = mix(uGroundAmbient, uSkyAmbient, up) * (sky * sky) * ao;
-  float b = blk * blk * blk;
+  // Lantern light falls off a little faster than the game's, so it pools around the lantern.
+  float b = blk * blk * blk * blk;
   vec3 lantern = uBlockColor * b * mix(0.6, 1.0, ao);
+
+  #ifdef FILL
+  // The hole's walls are on our side of it: they're lit by the light spilling
+  // out of the world, from every side alike, not by the sun itself.
+  ambient += (uSkyAmbient * 0.9 + uSunColor * 0.1) * mix(0.35, 1.0, ao);
+  #endif
 
   vec3 col = albedo.rgb * (direct + ambient + lantern + vec3(0.012));
 
@@ -246,6 +282,8 @@ export type BlockMaterialOptions = {
   vertexColors?: boolean;
   /** Anti-aliased cut-out edges via alpha-to-coverage (needs an MSAA target). */
   smoothCutout?: boolean;
+  /** Even fill light from the world (for the hole's walls, which face away from it). */
+  fill?: boolean;
 };
 
 export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
@@ -254,6 +292,7 @@ export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
   if (o.plant) defines.PLANT = "";
   if (o.vertexColors) defines.USE_VCOLOR = "";
   if (o.smoothCutout) defines.SMOOTH_CUTOUT = "";
+  if (o.fill) defines.FILL = "";
   const m = new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -380,6 +419,11 @@ export function skyMaterial(sunTexture: THREE.Texture): THREE.ShaderMaterial {
       }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D uSunTex;
+      uniform sampler2D uMoonTex;
+      uniform vec3 uSunDisc;
+      uniform vec3 uMoonDisc;
+      uniform float uNight;
+      uniform mat3 uStarRotation;
       uniform float uTime;
       varying vec3 vDir;
       ${ATMOSPHERE}
@@ -401,7 +445,8 @@ export function skyMaterial(sunTexture: THREE.Texture): THREE.ShaderMaterial {
         return s;
       }
 
-      // A layer of clouds high above, lit from the low sun: bright rims, dusky bellies.
+      // A layer of clouds high above: lit by the sun's glow (pink after sunset),
+      // grey-blue in the moonlight at night. Bright rims, dusky bellies.
       vec4 clouds(vec3 dir) {
         if (dir.y < 0.01) return vec4(0.0);
         float h = 260.0 - cameraPosition.y;
@@ -411,14 +456,14 @@ export function skyMaterial(sunTexture: THREE.Texture): THREE.ShaderMaterial {
         float n = fbm(p);
         float d = smoothstep(0.46, 0.78, n);
         if (d <= 0.0) return vec4(0.0);
-        vec2 toSun = normalize(uSunDir.xz) * 0.035;
+        vec2 toSun = normalize(uSunPos.xz + vec2(1e-5)) * 0.035;
         float n2 = fbm(p + toSun);
         float lit = clamp(0.55 + (n - n2) * 6.0, 0.0, 1.0);
-        float mu = max(dot(dir, uSunDir), 0.0);
+        float mu = max(dot(dir, uSunPos), 0.0);
         vec3 shade = uHorizon * 0.55 + uZenith * 0.4;
-        vec3 bright = uSunColor * 0.42 + uHorizonSun * 0.25;
+        vec3 bright = uGlow * 0.42 + uHorizonSun * 0.25 + uMoonGlow * 3.0;
         vec3 col = mix(shade, bright, lit);
-        col += uSunColor * pow(mu, 10.0) * 1.2 * (1.0 - d * 0.6);
+        col += uGlow * pow(mu, 10.0) * 1.2 * (1.0 - d * 0.6);
         // Far clouds sink into the horizon haze.
         float haze = 1.0 - exp(-t / 5200.0);
         col = mix(col, skyColor(dir), haze);
@@ -426,23 +471,54 @@ export function skyMaterial(sunTexture: THREE.Texture): THREE.ShaderMaterial {
         return vec4(col, a);
       }
 
+      // A square Minecraft sun or moon centred on s (size = half-width / distance).
+      vec3 disc(vec3 dir, vec3 s, float size, sampler2D tex) {
+        float facing = dot(dir, s);
+        if (facing <= 0.0) return vec3(0.0);
+        vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), s));
+        vec3 up = cross(s, right);
+        vec2 uv = vec2(dot(dir, right), dot(dir, up)) / facing / (2.0 * size) + 0.5;
+        if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) return vec3(0.0);
+        return texture2D(tex, uv).rgb;
+      }
+
+      // Minecraft's stars: small white squares scattered over the sky sphere,
+      // turning with it. Edges are smoothed so they don't flicker as the view drifts.
+      float stars(vec3 d) {
+        vec3 a = abs(d);
+        vec2 uv;
+        float face;
+        if (a.x >= a.y && a.x >= a.z) { uv = d.yz / a.x; face = d.x > 0.0 ? 1.0 : 2.0; }
+        else if (a.y >= a.z) { uv = d.xz / a.y; face = d.y > 0.0 ? 3.0 : 4.0; }
+        else { uv = d.xy / a.z; face = d.z > 0.0 ? 5.0 : 6.0; }
+        vec2 g = uv * 22.0;
+        vec2 cell = floor(g);
+        vec2 seed = cell + face * 131.7;
+        if (hash12(seed) > 0.5) return 0.0;
+        vec2 centre = vec2(hash12(seed + 13.1), hash12(seed + 41.7)) * 0.7 + 0.15;
+        float px = max(fwidth(g.x), fwidth(g.y));
+        float size = mix(0.012, 0.024, hash12(seed + 7.3));
+        float r = max(size, px * 0.6);
+        vec2 off = abs(g - cell - centre);
+        float shape = 1.0 - smoothstep(r - px * 0.5, r + px * 0.5, max(off.x, off.y));
+        // Stars smaller than a pixel keep their brightness instead of popping.
+        float energy = min(1.0, (size * size) / (r * r));
+        float twinkle = 0.85 + 0.15 * sin(uTime * (0.7 + hash12(seed + 2.1) * 2.0) + hash12(seed) * 40.0);
+        return shape * energy * twinkle * mix(0.35, 1.0, hash12(seed + 5.9));
+      }
+
       void main() {
         vec3 dir = normalize(vDir);
         vec3 col = skyColor(dir);
+        // The sun, moon and stars set behind the horizon.
+        float above = smoothstep(-0.03, 0.01, dir.y);
 
-        // The square Minecraft sun, much brighter than the sky so it blooms.
-        vec3 s = uSunDir;
-        vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), s));
-        vec3 up = cross(s, right);
-        float facing = dot(dir, s);
-        if (facing > 0.0) {
-          vec2 q = vec2(dot(dir, right), dot(dir, up)) / facing;
-          vec2 uv = q / 0.17 + 0.5;
-          if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
-            vec3 sunTex = texture2D(uSunTex, uv).rgb;
-            col += sunTex * uSunColor * 6.0;
-          }
+        if (uNight > 0.0) {
+          col += vec3(0.8, 0.85, 1.0) * 0.9 * stars(uStarRotation * dir) * uNight * above;
         }
+        // The square sun and moon, much brighter than the sky so they bloom.
+        col += disc(dir, uSunPos, 0.085, uSunTex) * uSunDisc * 6.0 * above;
+        col += disc(dir, uMoonPos, 0.07, uMoonTex) * uMoonDisc * above;
 
         vec4 c = clouds(dir);
         col = mix(col, c.rgb, c.a);

@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { SUN_DIR } from "./shaders";
+import type { Daylight } from "./daylight";
 
 const QUAD_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -63,6 +63,33 @@ const SHAFT_BLUR = /* glsl */ `
     gl_FragColor = vec4(acc / total, 1.0);
   }`;
 
+/**
+ * Smears the shafts sideways, around the sun. Gaps between trees on a ridge
+ * each throw their own narrow ray; turning the light a few degrees either way
+ * merges them into one broad, even fan, so it reads as a warm span of light.
+ */
+const SHAFT_SPIN = /* glsl */ `
+  uniform sampler2D tInput;
+  uniform vec2 uSun;
+  uniform float uAspect;
+  uniform float uAngle;
+  varying vec2 vUv;
+  void main() {
+    vec2 d = (vUv - uSun) * vec2(uAspect, 1.0);
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 acc = vec3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < ${SHAFT_STEPS}; i++) {
+      float f = (float(i) + jitter) / float(${SHAFT_STEPS}) * 2.0 - 1.0;
+      float a = f * uAngle;
+      float w = 1.0 - 0.5 * f * f;
+      vec2 r = vec2(cos(a) * d.x - sin(a) * d.y, sin(a) * d.x + cos(a) * d.y);
+      acc += texture2D(tInput, uSun + r / vec2(uAspect, 1.0)).rgb * w;
+      total += w;
+    }
+    gl_FragColor = vec4(acc / total, 1.0);
+  }`;
+
 const SHAFT_COMPOSITE = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform sampler2D tShafts;
@@ -102,6 +129,11 @@ class SunShaftsPass extends Pass {
     vertexShader: QUAD_VERTEX,
     fragmentShader: SHAFT_BLUR,
   });
+  private readonly spinMat = new THREE.ShaderMaterial({
+    uniforms: { tInput: { value: null }, uSun: { value: this.sun }, uAspect: { value: 1 }, uAngle: { value: 0.2 } },
+    vertexShader: QUAD_VERTEX,
+    fragmentShader: SHAFT_SPIN,
+  });
   private readonly compositeMat = new THREE.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: null },
@@ -124,6 +156,7 @@ class SunShaftsPass extends Pass {
     for (const t of [this.source, this.blurA, this.blurB]) t.setSize(w, h);
     this.sourceMat.uniforms.uTexel.value.set(1 / width, 1 / height);
     this.sourceMat.uniforms.uAspect.value = width / height;
+    this.spinMat.uniforms.uAspect.value = width / height;
   }
 
   private draw(renderer: THREE.WebGLRenderer, material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) {
@@ -137,26 +170,29 @@ class SunShaftsPass extends Pass {
     if (shafts) {
       this.sourceMat.uniforms.tDiffuse.value = readBuffer.texture;
       this.draw(renderer, this.sourceMat, this.source);
+      // Long smear toward the sun, then around it, then a short smear to settle the noise.
       const b = this.blurMat.uniforms;
       b.tInput.value = this.source.texture;
       b.uSpan.value = 0.85;
       b.uDecay.value = 0.965;
       this.draw(renderer, this.blurMat, this.blurA);
-      b.tInput.value = this.blurA.texture;
+      this.spinMat.uniforms.tInput.value = this.blurA.texture;
+      this.draw(renderer, this.spinMat, this.blurB);
+      b.tInput.value = this.blurB.texture;
       b.uSpan.value = 0.09;
       b.uDecay.value = 1;
-      this.draw(renderer, this.blurMat, this.blurB);
+      this.draw(renderer, this.blurMat, this.blurA);
     }
     const c = this.compositeMat.uniforms;
     c.tDiffuse.value = readBuffer.texture;
-    c.tShafts.value = this.blurB.texture;
+    c.tShafts.value = this.blurA.texture;
     c.uStrength.value = shafts ? this.strength : 0;
     this.draw(renderer, this.compositeMat, this.renderToScreen ? null : writeBuffer);
   }
 
   dispose() {
     for (const t of [this.source, this.blurA, this.blurB]) t.dispose();
-    for (const m of [this.sourceMat, this.blurMat, this.compositeMat]) m.dispose();
+    for (const m of [this.sourceMat, this.blurMat, this.spinMat, this.compositeMat]) m.dispose();
     this.quad.dispose();
   }
 }
@@ -186,12 +222,15 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(w, h);
     },
-    render(dt: number) {
-      // Where the sun is on screen; rays fade out as it leaves the view.
-      sunPoint.copy(camera.position).addScaledVector(SUN_DIR, 1000).project(camera);
+    render(dt: number, daylight: Daylight) {
+      // Brighter exposure at night (your eyes adjust), and only the brightest things bloom by day.
+      renderer.toneMappingExposure = daylight.exposure;
+      bloom.threshold = daylight.bloom;
+      // Where the sun is on screen; shafts fade out as it leaves the view or climbs high.
+      sunPoint.copy(camera.position).addScaledVector(daylight.sunPos, 1000).project(camera);
       const onScreen = sunPoint.z < 1 ? 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sunPoint.x), Math.abs(sunPoint.y)), 1.0, 1.8) : 0;
       rays.sun.set(sunPoint.x * 0.5 + 0.5, sunPoint.y * 0.5 + 0.5);
-      rays.strength = SHAFT_STRENGTH * onScreen;
+      rays.strength = SHAFT_STRENGTH * onScreen * daylight.shafts;
       composer.render(dt);
     },
   };

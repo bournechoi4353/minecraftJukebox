@@ -29,7 +29,7 @@ export type PanelGeometry = {
 /** Where we assume your eye is, in mm from the display's centre: level with its upper middle, 60 cm away. */
 const EYE_MM = { x: 0, y: 40, z: 600 };
 /** How deep the hole's walls are, in blocks. */
-const REVEAL_DEPTH = 0.35;
+const REVEAL_DEPTH = 0.2;
 /** Light left where the hole's walls meet the glass (1 = none taken away). */
 const LIP_AO = 0.4;
 const MAX_SLANT = 0.6;
