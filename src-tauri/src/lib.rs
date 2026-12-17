@@ -267,7 +267,11 @@ fn close_panel(app: &AppHandle) {
 }
 
 /// Close the panel once neither of our windows has focus (user clicked elsewhere).
+/// Full screen stays up until you leave full screen.
 fn close_panel_if_unfocused(app: &AppHandle) {
+    if FULLSCREEN.load(Ordering::SeqCst) {
+        return;
+    }
     let (Some(button), Some(panel)) = (window(app, BUTTON), window(app, PANEL)) else {
         return;
     };
@@ -284,10 +288,13 @@ fn close_panel_if_unfocused(app: &AppHandle) {
 #[tauri::command]
 fn toggle_panel(app: AppHandle) {
     let Some(panel) = window(&app, PANEL) else { return };
-    if panel.is_visible().unwrap_or(false) {
-        close_panel(&app);
-    } else {
+    if !panel.is_visible().unwrap_or(false) {
         open_panel(&app);
+    } else if FULLSCREEN.load(Ordering::SeqCst) {
+        // Full screen only goes away through "Exit Full Screen".
+        let _ = panel.set_focus();
+    } else {
+        close_panel(&app);
     }
 }
 

@@ -1,47 +1,167 @@
-// Post-processing: light shafts from the sun, bloom, then filmic tone mapping.
+// Post-processing: soft light shafts from the sun, bloom, then filmic tone mapping.
 
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SUN_DIR } from "./shaders";
 
-const RAY_SAMPLES = 40;
+const QUAD_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
-/** Radial blur of the bright sky toward the sun: crepuscular rays through trees and between hills. */
-const GodRays = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uSun: { value: new THREE.Vector2(0.5, 0.5) },
-    uStrength: { value: 0 },
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform vec2 uSun;
-    uniform float uStrength;
-    varying vec2 vUv;
-    void main() {
-      vec4 base = texture2D(tDiffuse, vUv);
-      vec2 delta = (uSun - vUv) / float(${RAY_SAMPLES}) * 0.92;
-      vec2 p = vUv;
-      float w = 1.0;
-      vec3 acc = vec3(0.0);
-      for (int i = 0; i < ${RAY_SAMPLES}; i++) {
-        p += delta;
-        vec3 s = texture2D(tDiffuse, clamp(p, 0.001, 0.999)).rgb;
-        float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
-        acc += s * smoothstep(1.1, 3.0, l) * w;
-        w *= 0.955;
-      }
-      acc /= float(${RAY_SAMPLES});
-      gl_FragColor = vec4(base.rgb + acc * uStrength, base.a);
-    }`,
-};
+/** The bright sky near the sun, at quarter resolution: what the light shafts are made of. */
+const SHAFT_SOURCE = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 uTexel;
+  uniform vec2 uSun;
+  uniform float uAspect;
+  varying vec2 vUv;
+  void main() {
+    // Four bilinear taps average a 4x4 block, so single bright pixels (a sunlit
+    // leaf edge) can't start a ray of their own.
+    vec3 c = 0.25 * (
+      texture2D(tDiffuse, vUv + uTexel * vec2(-1.0, -1.0)).rgb +
+      texture2D(tDiffuse, vUv + uTexel * vec2(1.0, -1.0)).rgb +
+      texture2D(tDiffuse, vUv + uTexel * vec2(-1.0, 1.0)).rgb +
+      texture2D(tDiffuse, vUv + uTexel * vec2(1.0, 1.0)).rgb);
+    c = min(c, vec3(6.0));
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    vec2 d = (vUv - uSun) * vec2(uAspect, 1.0);
+    float nearSun = exp(-dot(d, d) * 2.2);
+    gl_FragColor = vec4(c * smoothstep(0.35, 1.8, l) * nearSun, 1.0);
+  }`;
+
+const SHAFT_STEPS = 24;
+
+/**
+ * Smears the source toward the sun. Each pixel starts its walk at a random
+ * fraction of a step (hiding the steps as fine noise), and a second, short
+ * pass smooths that noise away: soft, wide shafts instead of hard streaks.
+ */
+const SHAFT_BLUR = /* glsl */ `
+  uniform sampler2D tInput;
+  uniform vec2 uSun;
+  uniform float uSpan;
+  uniform float uDecay;
+  varying vec2 vUv;
+  void main() {
+    vec2 stepv = (uSun - vUv) * uSpan / float(${SHAFT_STEPS});
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 p = vUv + stepv * jitter;
+    vec3 acc = vec3(0.0);
+    float w = 1.0;
+    float total = 0.0;
+    for (int i = 0; i < ${SHAFT_STEPS}; i++) {
+      acc += texture2D(tInput, p).rgb * w;
+      total += w;
+      w *= uDecay;
+      p += stepv;
+    }
+    gl_FragColor = vec4(acc / total, 1.0);
+  }`;
+
+const SHAFT_COMPOSITE = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform sampler2D tShafts;
+  uniform vec3 uTint;
+  uniform float uStrength;
+  uniform vec4 uOpening;
+  varying vec2 vUv;
+  void main() {
+    vec4 base = texture2D(tDiffuse, vUv);
+    // The shafts are in the world's air, so the hole's walls (on our side) stay clear of them.
+    vec2 inside = step(uOpening.xy, vUv) * step(vUv, uOpening.zw);
+    gl_FragColor = vec4(base.rgb + texture2D(tShafts, vUv).rgb * uTint * uStrength * inside.x * inside.y, base.a);
+  }`;
+
+/** Warm light shafts through the trees and between the hills, as a broad glow rather than thin rays. */
+class SunShaftsPass extends Pass {
+  readonly sun = new THREE.Vector2(0.5, 0.5);
+  /** Where the world shows through the hole (see HoleView.opening). */
+  readonly opening = new THREE.Vector4(0, 0, 1, 1);
+  strength = 0;
+  private readonly source = SunShaftsPass.target();
+  private readonly blurA = SunShaftsPass.target();
+  private readonly blurB = SunShaftsPass.target();
+  private readonly quad = new FullScreenQuad();
+  private readonly sourceMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tDiffuse: { value: null },
+      uTexel: { value: new THREE.Vector2() },
+      uSun: { value: this.sun },
+      uAspect: { value: 1 },
+    },
+    vertexShader: QUAD_VERTEX,
+    fragmentShader: SHAFT_SOURCE,
+  });
+  private readonly blurMat = new THREE.ShaderMaterial({
+    uniforms: { tInput: { value: null }, uSun: { value: this.sun }, uSpan: { value: 1 }, uDecay: { value: 1 } },
+    vertexShader: QUAD_VERTEX,
+    fragmentShader: SHAFT_BLUR,
+  });
+  private readonly compositeMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tDiffuse: { value: null },
+      tShafts: { value: null },
+      uTint: { value: new THREE.Vector3(1.0, 0.78, 0.55) },
+      uStrength: { value: 0 },
+      uOpening: { value: this.opening },
+    },
+    vertexShader: QUAD_VERTEX,
+    fragmentShader: SHAFT_COMPOSITE,
+  });
+
+  private static target() {
+    return new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  }
+
+  setSize(width: number, height: number) {
+    const w = Math.max(1, Math.round(width / 4));
+    const h = Math.max(1, Math.round(height / 4));
+    for (const t of [this.source, this.blurA, this.blurB]) t.setSize(w, h);
+    this.sourceMat.uniforms.uTexel.value.set(1 / width, 1 / height);
+    this.sourceMat.uniforms.uAspect.value = width / height;
+  }
+
+  private draw(renderer: THREE.WebGLRenderer, material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) {
+    this.quad.material = material;
+    renderer.setRenderTarget(target);
+    this.quad.render(renderer);
+  }
+
+  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    const shafts = this.strength > 0.001;
+    if (shafts) {
+      this.sourceMat.uniforms.tDiffuse.value = readBuffer.texture;
+      this.draw(renderer, this.sourceMat, this.source);
+      const b = this.blurMat.uniforms;
+      b.tInput.value = this.source.texture;
+      b.uSpan.value = 0.85;
+      b.uDecay.value = 0.965;
+      this.draw(renderer, this.blurMat, this.blurA);
+      b.tInput.value = this.blurA.texture;
+      b.uSpan.value = 0.09;
+      b.uDecay.value = 1;
+      this.draw(renderer, this.blurMat, this.blurB);
+    }
+    const c = this.compositeMat.uniforms;
+    c.tDiffuse.value = readBuffer.texture;
+    c.tShafts.value = this.blurB.texture;
+    c.uStrength.value = shafts ? this.strength : 0;
+    this.draw(renderer, this.compositeMat, this.renderToScreen ? null : writeBuffer);
+  }
+
+  dispose() {
+    for (const t of [this.source, this.blurA, this.blurB]) t.dispose();
+    for (const m of [this.sourceMat, this.blurMat, this.compositeMat]) m.dispose();
+    this.quad.dispose();
+  }
+}
+
+const SHAFT_STRENGTH = 0.4;
 
 export type Post = ReturnType<typeof createPost>;
 
@@ -51,7 +171,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));
-  const rays = new ShaderPass(GodRays);
+  const rays = new SunShaftsPass();
   composer.addPass(rays);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.5, 1.5);
   composer.addPass(bloom);
@@ -60,6 +180,8 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const sunPoint = new THREE.Vector3();
   return {
     composer,
+    /** Copy the hole's opening here each frame. */
+    opening: rays.opening,
     setSize(w: number, h: number) {
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(w, h);
@@ -68,8 +190,8 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
       // Where the sun is on screen; rays fade out as it leaves the view.
       sunPoint.copy(camera.position).addScaledVector(SUN_DIR, 1000).project(camera);
       const onScreen = sunPoint.z < 1 ? 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sunPoint.x), Math.abs(sunPoint.y)), 1.0, 1.8) : 0;
-      rays.uniforms.uSun.value.set(sunPoint.x * 0.5 + 0.5, sunPoint.y * 0.5 + 0.5);
-      rays.uniforms.uStrength.value = 0.4 * onScreen;
+      rays.sun.set(sunPoint.x * 0.5 + 0.5, sunPoint.y * 0.5 + 0.5);
+      rays.strength = SHAFT_STRENGTH * onScreen;
       composer.render(dt);
     },
   };

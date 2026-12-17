@@ -8,7 +8,7 @@ A small oak Minecraft button that floats near the top of your Mac screen. Click 
 - **Spotify control goes through AppleScript.** The app talks to the Spotify desktop app directly, so Premium isn't required. See `src-tauri/src/spotify.rs`.
 - **The button can be moved.** Drag it anywhere; it snaps to screen edges and remembers where it was. Right-click it to go full screen, move it back to the top, or quit.
 - **The panel is a hole through your screen.** The view is drawn as if your eye were 60 cm in front of the display, so the panel's position on screen sets the angle you look through it (`src/world/hole.ts`). The mouse stands in for your head: the view turns slightly toward the pointer, and drifts slowly when the mouse rests.
-- **Full screen.** Press F11 (fn+F11 on most Macs) or ⌃⌘F in the panel, or use the button's right-click menu. The panel then covers the whole display, above the menu bar, and the button stays on top to close it. The GUI scales up like the game's automatic GUI scale.
+- **Full screen.** Press F11 (fn+F11 on most Macs) or ⌃⌘F in the panel, or use the button's right-click menu. The panel then covers the whole display, above the menu bar, and stays up while you work on other displays or click elsewhere, until you choose Exit Full Screen (or press the shortcut again). The GUI scales up like the game's automatic GUI scale.
 
 ## Run it
 

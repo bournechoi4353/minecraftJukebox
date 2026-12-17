@@ -397,7 +397,9 @@ export const LAYOUT = {
   /** Where your eye is when you look straight through the panel. */
   eye: { x: 0.5, y: 2.62, z: 4.5, yaw: 0, pitch: -0.08 },
   /** The panel is a hole this far in front of your eye, this tall (vertical field of view). */
-  hole: { distance: 2.2, vfov: 68 },
+  // The hole's sill must clear the deck (y = 1) and its right wall stay over the
+  // deck, or the floor pokes into the frame. (Distance doesn't change the view.)
+  hole: { distance: 2.0, vfov: 68 },
   /** The jukebox sits in the deck railing, right at the cliff edge. */
   jukebox: { x: -2, y: 1, z: 1 },
   /** Bookshelf blocks in playlist order: top row first, left to right. Their fronts face +z. */

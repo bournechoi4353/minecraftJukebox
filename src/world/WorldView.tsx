@@ -87,7 +87,7 @@ async function createEngine(canvas: HTMLCanvasElement) {
     const map = textures.get(tex) ?? null;
     // Leaves cut out below 0.5 alpha, other see-through blocks below 0.1.
     const alphaTest = kind === "opaque" ? 0 : tex.includes("leaves") ? 0.5 : 0.1;
-    m = blockMaterial({ map, alphaTest, doubleSided: kind === "double", plant: kind === "double" && tex !== "lantern" });
+    m = blockMaterial({ map, alphaTest, doubleSided: kind === "double", plant: kind === "double" && tex !== "lantern", smoothCutout: alphaTest > 0 });
     materials.set(key, m);
     casters.set(m, shadowCasterMaterial(map, alphaTest));
     return m;
@@ -292,6 +292,7 @@ async function createEngine(canvas: HTMLCanvasElement) {
     shared.uTime.value = elapsed;
     water.update(elapsed);
     hole.update(camera, dt);
+    post.opening.copy(hole.opening);
     sky.position.copy(camera.position);
     glintMaterial.opacity = 0.2 + Math.sin(elapsed * 3) * 0.1;
 
@@ -330,7 +331,9 @@ async function noteParticleTexture(): Promise<THREE.Texture> {
   c.width = img.width;
   c.height = img.height;
   c.getContext("2d")!.drawImage(img, 0, 0);
-  return pixelTexture(c, false);
+  const tex = pixelTexture(c, false);
+  tex.magFilter = tex.minFilter = THREE.NearestFilter;
+  return tex;
 }
 
 /** Voxel ray cast (Amanatides & Woo): the first solid block along a ray. */

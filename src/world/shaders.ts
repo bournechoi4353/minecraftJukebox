@@ -152,6 +152,21 @@ void main() {
 const BLOCK_FRAGMENT = /* glsl */ `
 #ifdef USE_MAP
 uniform sampler2D map;
+
+// Minecraft's sharp texels, without the crawl. Plain nearest-neighbour
+// sampling snaps each texel edge to whole screen pixels, so when the view
+// drifts the edges jump a pixel at a time and the whole picture shimmers.
+// Here each texel is flat and only its edge is blended across one screen
+// pixel, so edges glide. Far away (texels smaller than pixels) it's ordinary
+// mipmapped filtering. Mip selection uses the real UV gradients.
+vec4 sampleTexels(sampler2D tex, vec2 uv) {
+  vec2 size = vec2(textureSize(tex, 0));
+  vec2 p = uv * size;
+  vec2 box = clamp(fwidth(p), 1e-5, 1.0);
+  vec2 tx = p - 0.5 * box;
+  vec2 off = clamp((fract(tx) - (1.0 - box)) / box, 0.0, 1.0);
+  return textureGrad(tex, (floor(tx) + 0.5 + off) / size, dFdx(uv), dFdy(uv));
+}
 #endif
 #ifdef USE_VCOLOR
 varying vec3 vColor;
@@ -170,9 +185,18 @@ ${SHADOW}
 
 void main() {
   vec4 albedo = vec4(1.0);
+  float coverage = 1.0;
   #ifdef USE_MAP
-  albedo = texture2D(map, vUv);
+  albedo = sampleTexels(map, vUv);
+  #ifdef SMOOTH_CUTOUT
+  // Leaf and plant edges: alpha sharpened to about a pixel wide and turned
+  // into MSAA coverage, so cut-outs are smooth instead of stair-stepped.
+  coverage = (albedo.a - alphaTest) / max(fwidth(albedo.a), 1e-4) + 0.5;
+  if (coverage <= 0.0) discard;
+  coverage = clamp(coverage, 0.0, 1.0);
+  #else
   if (albedo.a < alphaTest) discard;
+  #endif
   #endif
   #ifdef USE_VCOLOR
   albedo.rgb *= vColor;
@@ -208,7 +232,7 @@ void main() {
     col += albedo.rgb * uSunColor * through * 0.55 * sun;
   }
 
-  gl_FragColor = vec4(applyFog(col, vWorld), 1.0);
+  gl_FragColor = vec4(applyFog(col, vWorld), coverage);
 }
 `;
 
@@ -220,6 +244,8 @@ export type BlockMaterialOptions = {
   doubleSided?: boolean;
   plant?: boolean;
   vertexColors?: boolean;
+  /** Anti-aliased cut-out edges via alpha-to-coverage (needs an MSAA target). */
+  smoothCutout?: boolean;
 };
 
 export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
@@ -227,6 +253,7 @@ export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
   if (o.map) defines.USE_MAP = "";
   if (o.plant) defines.PLANT = "";
   if (o.vertexColors) defines.USE_VCOLOR = "";
+  if (o.smoothCutout) defines.SMOOTH_CUTOUT = "";
   const m = new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -237,6 +264,7 @@ export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
     vertexShader: BLOCK_VERTEX,
     fragmentShader: BLOCK_FRAGMENT,
     side: o.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+    alphaToCoverage: !!o.smoothCutout,
   });
   return m;
 }

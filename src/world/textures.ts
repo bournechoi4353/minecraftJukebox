@@ -155,18 +155,23 @@ function mipChain(base: HTMLCanvasElement, cutout: boolean): HTMLCanvasElement[]
   return levels;
 }
 
-/** Nearest-neighbour up close, smoothly filtered far away (like shader packs with anisotropic filtering). */
+/**
+ * A block texture. It's filtered linearly, but the block shader samples it so
+ * texels stay sharp up close and only their edges blend (see `sampleTexels`),
+ * and far away it's smoothly mipmapped like shader packs with anisotropic
+ * filtering. Anything drawn by three's own materials should set NearestFilter.
+ */
 export function pixelTexture(source: HTMLCanvasElement, mipmaps = true, cutout = false): THREE.Texture {
   const tex = new THREE.CanvasTexture(source);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.magFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.LinearFilter;
   if (mipmaps && source.width === source.height && (source.width & (source.width - 1)) === 0) {
     tex.mipmaps = mipChain(source, cutout) as unknown as typeof tex.mipmaps;
     tex.generateMipmaps = false;
-    tex.minFilter = THREE.NearestMipmapLinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.anisotropy = 8;
   } else {
-    tex.minFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
   }
   tex.needsUpdate = true;

@@ -71,9 +71,10 @@ export function Panel() {
         return;
       }
       if (e.key !== "Escape") return;
-      // Esc closes an open bookshelf first (like closing a chest), then the panel.
+      // Esc closes an open bookshelf first (like closing a chest), then the
+      // panel, except in full screen, which stays until you leave it.
       if (shelfRef.current) setShelf(null);
-      else close();
+      else void invoke<boolean>("fullscreen_state").then((full) => !full && close(), close);
     };
     const onResize = () => setZoom(guiZoom());
     window.addEventListener("keydown", onKey);

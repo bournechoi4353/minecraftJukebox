@@ -42,6 +42,8 @@ const LOOK_GAIN = 0.35;
 /** The idle drift (mm, seconds), and how long the mouse rests before it starts. */
 const SWAY = { x: 18, y: 8, px: 19, py: 27 };
 const SWAY_AFTER_MS = 2000;
+/** How far (points) the pointer can stray outside the hole before the view lets go of it. */
+const RELEASE_PT = 160;
 
 type Rect = { left: number; top: number; width: number; height: number };
 
@@ -80,7 +82,15 @@ export class HeadMotion {
 
   update(g: PanelGeometry, canvas: Rect, dt: number, now: number) {
     this.time += dt;
-    const idle = now - this.lastMove > SWAY_AFTER_MS;
+    // A pointer that's off the hole (say, on another display) lets go of the
+    // view, and the view drifts as if the mouse were resting.
+    let hold = 0;
+    if (this.cursor) {
+      const dx = Math.max(canvas.left - this.cursor.x, 0, this.cursor.x - (canvas.left + canvas.width));
+      const dy = Math.max(canvas.top - this.cursor.y, 0, this.cursor.y - (canvas.top + canvas.height));
+      hold = 1 - THREE.MathUtils.smoothstep(Math.hypot(dx, dy), 0, RELEASE_PT);
+    }
+    const idle = hold < 0.5 || now - this.lastMove > SWAY_AFTER_MS;
     // Drift fades in gently and gets out of the way quickly once the mouse moves.
     this.sway += ((idle ? 1 : 0) - this.sway) * (1 - Math.exp(-dt * (idle ? 0.6 : 4)));
 
@@ -91,8 +101,8 @@ export class HeadMotion {
       const ox = (this.cursor.x - (canvas.left + canvas.width / 2)) * (g.mmW / g.dispW);
       const oy = (canvas.top + canvas.height / 2 - this.cursor.y) * (g.mmH / g.dispH);
       // Lean away from the pointer, which turns the view toward it.
-      x = -LOOK_MM * Math.tanh((ox * LOOK_GAIN) / LOOK_MM);
-      y = -LOOK_MM * Math.tanh((oy * LOOK_GAIN) / LOOK_MM);
+      x = -LOOK_MM * Math.tanh((ox * LOOK_GAIN) / LOOK_MM) * hold;
+      y = -LOOK_MM * Math.tanh((oy * LOOK_GAIN) / LOOK_MM) * hold;
     }
     const t = this.time;
     x += this.sway * SWAY.x * Math.sin((2 * Math.PI * t) / SWAY.px);
@@ -105,6 +115,8 @@ export class HoleView {
   /** The slant the view is easing toward, and where it is now. */
   readonly target = new THREE.Vector2();
   readonly slant = new THREE.Vector2();
+  /** The far end of the hole on screen (u0, v0, u1, v1 in 0..1 UV): inside it is the world, outside is the frame. */
+  readonly opening = new THREE.Vector4(0, 0, 1, 1);
   readonly frame: THREE.Mesh;
   private readonly rotation: THREE.Quaternion;
   private readonly centre: THREE.Vector3;
@@ -200,5 +212,11 @@ export class HoleView {
     camera.near = near;
     camera.projectionMatrix.makePerspective((-hw - ex) * f, (hw - ex) * f, (hh - ey) * f, (-hh - ey) * f, near, camera.far);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+
+    // The far end of the walls, projected onto the glass.
+    const s = D / (D + REVEAL_DEPTH);
+    const u = (x: number) => (ex + (x - ex) * s + hw) / (2 * hw);
+    const v = (y: number) => (ey + (y - ey) * s + hh) / (2 * hh);
+    this.opening.set(u(-hw), v(-hh), u(hw), v(hh));
   }
 }
