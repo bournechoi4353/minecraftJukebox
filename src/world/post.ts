@@ -99,6 +99,9 @@ const SHAFT_COMPOSITE = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vec4 base = texture2D(tDiffuse, vUv);
+    // Nothing but the sun itself needs to be brighter than this; capping it (hue
+    // kept) stops a stray glint pixel from blooming into a glowing dot.
+    base.rgb *= min(1.0, 16.0 / max(max(base.r, base.g), max(base.b, 1e-4)));
     // The shafts are in the world's air, so the hole's walls (on our side) stay clear of them.
     vec2 inside = step(uOpening.xy, vUv) * step(vUv, uOpening.zw);
     gl_FragColor = vec4(base.rgb + texture2D(tShafts, vUv).rgb * uTint * uStrength * inside.x * inside.y, base.a);
@@ -210,6 +213,10 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const rays = new SunShaftsPass();
   composer.addPass(rays);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.5, 1.5);
+  // A soft knee: things ease into the glow instead of switching on at a hard
+  // threshold, so tiny sunlit specks (a flower, a leaf edge) don't flicker into
+  // glowing points as the leaves sway.
+  (bloom.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth.value = 1.2;
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 

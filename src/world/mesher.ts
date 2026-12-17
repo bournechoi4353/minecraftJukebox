@@ -107,9 +107,21 @@ export function columnInView(x: number, z: number): boolean {
 // ---------- light ----------
 
 /**
+ * Blocks that shade their neighbours' corners: solid ones, and leaves (the game
+ * gives leaves full shade too, which is why the gaps in a canopy look dark
+ * instead of the whole tree reading as one flat green block).
+ */
+function shades(w: World, x: number, y: number, z: number): boolean {
+  if (w.isOpaque(x, y, z)) return true;
+  const def = BLOCKS[w.get(x, y, z)];
+  return !!def && def.kind === "cutout" && !!def.wave;
+}
+
+/**
  * Smooth lighting + ambient occlusion for one vertex of a face, the way Minecraft
- * does it: the four cells touching the vertex on the face's outer side; an opaque
- * one darkens the corner (0.2), and light is averaged over the open ones.
+ * does it: the four cells touching the vertex on the face's outer side; a shading
+ * one (see above) darkens the corner (0.2), and light is averaged over the
+ * non-solid ones.
  */
 function vertexLight(w: World, bx: number, by: number, bz: number, dir: Dir, corner: Vec3): [number, number, number] {
   const [nx, ny, nz] = dir.n;
@@ -130,31 +142,30 @@ function vertexLight(w: World, bx: number, by: number, bz: number, dir: Dir, cor
   const side1 = w.isOpaque(ox + ax, oy + ay, oz + az);
   const side2 = w.isOpaque(ox + cx, oy + cy, oz + cz);
   const cornerBlocked = (side1 && side2) || w.isOpaque(ox + ax + cx, oy + ay + cy, oz + az + cz);
+  const shade = (solid: boolean, x: number, y: number, z: number) => (solid || shades(w, x, y, z) ? 0.2 : 1);
 
   let sky = w.lightAt(ox, oy, oz);
   let block = w.blockLightAt(ox, oy, oz);
   let lit = 1;
-  let ao = 1;
-  if (side1) ao += 0.2;
-  else {
+  // The cell the face looks into counts too (it's a leaf for a canopy's inner faces).
+  let ao = shade(false, ox, oy, oz);
+  ao += shade(side1, ox + ax, oy + ay, oz + az);
+  ao += shade(side2, ox + cx, oy + cy, oz + cz);
+  ao += shade(cornerBlocked, ox + ax + cx, oy + ay + cy, oz + az + cz);
+  if (!side1) {
     sky += w.lightAt(ox + ax, oy + ay, oz + az);
     block += w.blockLightAt(ox + ax, oy + ay, oz + az);
     lit++;
-    ao += 1;
   }
-  if (side2) ao += 0.2;
-  else {
+  if (!side2) {
     sky += w.lightAt(ox + cx, oy + cy, oz + cz);
     block += w.blockLightAt(ox + cx, oy + cy, oz + cz);
     lit++;
-    ao += 1;
   }
-  if (cornerBlocked) ao += 0.2;
-  else {
+  if (!cornerBlocked) {
     sky += w.lightAt(ox + ax + cx, oy + ay + cy, oz + az + cz);
     block += w.blockLightAt(ox + ax + cx, oy + ay + cy, oz + az + cz);
     lit++;
-    ao += 1;
   }
   return [ao / 4, sky / lit / 15, block / lit / 15];
 }

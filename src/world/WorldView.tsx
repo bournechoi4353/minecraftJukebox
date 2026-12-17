@@ -118,9 +118,8 @@ async function createEngine(canvas: HTMLCanvasElement) {
     }),
   );
   scene.add(terrain);
-  const distant = new THREE.Mesh(buildDistantTerrain(averages), distantMaterial());
-  distant.frustumCulled = false;
-  scene.add(distant);
+  // Out past the voxel world, to the horizon (in chunks, so what's out of view isn't drawn).
+  scene.add(buildDistantTerrain(averages, distantMaterial()));
   scene.add(createOpenWater(water3d));
 
   // ---------- shadows from the sun or moon ----------

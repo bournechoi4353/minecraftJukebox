@@ -237,6 +237,8 @@ export type Column = {
   mountain: number;
   cherry: boolean;
   forest: boolean;
+  /** The high, rocky ranges (the peaks on the right, and the far ones), where steep faces are bare stone. */
+  rocky: boolean;
   snowLine: number;
 };
 
@@ -261,8 +263,9 @@ export function column(x: number, z: number): Column {
   const lakeT = smoothstep(200, 290, u);
   if (lakeT > 0) {
     floor = lerp(floor, WATER_LEVEL - 7 + fbm(x * 0.04, z * 0.04, 10) * 2, lakeT);
+    // A few low, rounded islands with sandy shores (not cliffs straight out of the water).
     const isl = fbm(x * 0.03, z * 0.03, 51);
-    if (isl > 0.32) floor = Math.max(floor, WATER_LEVEL - 4 + (isl - 0.32) * 70);
+    if (isl > 0.26) floor = Math.max(floor, lerp(WATER_LEVEL - 4, WATER_LEVEL + 4, smoothstep(0.26, 0.56, isl)));
   }
 
   // Mountains up both sides. Low hills on the left, under the sun; tall ridges on the right.
@@ -300,7 +303,8 @@ export function column(x: number, z: number): Column {
   const snowLine = 32 + fbm(x * 0.05, z * 0.05, 81) * 7;
   const cherry = fbm(x * 0.016, z * 0.016, 91) > 0.02 && h < -18 && h > WATER_LEVEL + 1 && d > riverHW + 3;
   const forest = !cherry && h > -26 && h < snowLine - 3 && fbm(x * 0.03, z * 0.03, 92) > -0.15;
-  return { h: Math.round(h), u, mountain, cherry, forest, snowLine };
+  const rocky = mountain > 0.3 && (right || u > 400);
+  return { h: Math.round(h), u, mountain, cherry, forest, rocky, snowLine };
 }
 
 // ---------- trees ----------
@@ -324,28 +328,44 @@ function placeOak(w: World, x: number, y: number, z: number, height: number, log
   setIfAir(w, x, top + 1, z, leaf);
 }
 
-/** Cherry tree: a short trunk splitting into branches under a wide, flat pink canopy. */
-function placeCherry(w: World, x: number, y: number, z: number) {
+type Vec3 = [number, number, number];
+
+/** A cherry tree's trunk height, its branches (log by log) and where its crowns of leaves sit. */
+export function cherryShape(x: number, y: number, z: number): { trunk: number; branches: Vec3[]; crowns: Vec3[] } {
   const r = (n: number) => hash(x * 7 + n, z * 13 - n, 101);
   const trunk = 4 + Math.floor(r(1) * 3);
-  for (let i = 0; i < trunk; i++) w.set(x, y + i, z, B.CherryLog);
-  const branches = r(2) < 0.5 ? 1 : 2;
-  const crowns: [number, number, number][] = [];
-  for (let b = 0; b < branches; b++) {
+  const count = r(2) < 0.5 ? 1 : 2;
+  const branches: Vec3[] = [];
+  const crowns: Vec3[] = [];
+  for (let b = 0; b < count; b++) {
     const ang = r(3 + b) * Math.PI * 2 + b * Math.PI;
     const len = 2 + Math.floor(r(5 + b) * 2);
-    let bx = x;
-    let bz = z;
-    let by = y + trunk - 1;
+    let p: Vec3 = [x, y + trunk - 1, z];
     for (let s = 1; s <= len; s++) {
-      bx = x + Math.round(Math.cos(ang) * s);
-      bz = z + Math.round(Math.sin(ang) * s);
-      by = y + trunk - 1 + Math.ceil(s * 0.7);
-      w.set(bx, by, bz, B.CherryLog);
+      p = [x + Math.round(Math.cos(ang) * s), y + trunk - 1 + Math.ceil(s * 0.7), z + Math.round(Math.sin(ang) * s)];
+      branches.push(p);
     }
-    crowns.push([bx, by, bz]);
+    crowns.push(p);
   }
-  if (branches === 1) crowns.push([x, y + trunk, z]);
+  if (count === 1) crowns.push([x, y + trunk, z]);
+  return { trunk, branches, crowns };
+}
+
+/** A spruce's trunk height. */
+export const spruceHeight = (x: number, z: number) => 7 + Math.floor(hash(x, z, 111) * 5);
+/** The spruce's rings of needles, from the top down (radius of each layer). */
+export const SPRUCE_RINGS = [1, 0, 1, 2, 1, 2, 3, 2, 3, 2];
+/** An oak or birch: which, and its trunk height. */
+export function broadleafShape(x: number, z: number): { birch: boolean; height: number } {
+  const birch = hash(x, z, 225) < 0.35;
+  return { birch, height: birch ? 5 + Math.floor(hash(x, z, 5) * 2) : 4 + Math.floor(hash(x, z, 5) * 3) };
+}
+
+/** Cherry tree: a short trunk splitting into branches under a wide, flat pink canopy. */
+function placeCherry(w: World, x: number, y: number, z: number) {
+  const { trunk, branches, crowns } = cherryShape(x, y, z);
+  for (let i = 0; i < trunk; i++) w.set(x, y + i, z, B.CherryLog);
+  for (const [bx, by, bz] of branches) w.set(bx, by, bz, B.CherryLog);
   for (const [cx, cy, cz] of crowns) {
     for (let dy = -1; dy <= 2; dy++) {
       const rad = dy === -1 ? 3.6 : dy === 0 ? 4.2 : dy === 1 ? 3.4 : 2.2;
@@ -372,15 +392,14 @@ function placeCherry(w: World, x: number, y: number, z: number) {
 
 /** Spruce: a tall trunk with alternating rings of needles, narrowing to a point. */
 function placeSpruce(w: World, x: number, y: number, z: number) {
-  const height = 7 + Math.floor(hash(x, z, 111) * 5);
+  const height = spruceHeight(x, z);
   for (let i = 0; i < height; i++) w.set(x, y + i, z, B.SpruceLog);
   const top = y + height;
   setIfAir(w, x, top, z, B.SpruceLeaves);
   setIfAir(w, x, top + 1, z, B.SpruceLeaves);
-  const pattern = [1, 0, 1, 2, 1, 2, 3, 2, 3, 2];
-  for (let i = 0; i < Math.min(pattern.length, height - 2); i++) {
+  for (let i = 0; i < Math.min(SPRUCE_RINGS.length, height - 2); i++) {
     const ry = top - 1 - i;
-    const r = pattern[i];
+    const r = SPRUCE_RINGS[i];
     for (let dx = -r; dx <= r; dx++)
       for (let dz = -r; dz <= r; dz++) {
         if (r > 0 && Math.abs(dx) + Math.abs(dz) > r + (r >= 2 ? 1 : 0)) continue;
@@ -447,6 +466,45 @@ function buildDeck(w: World) {
 
 // ---------- generation ----------
 
+/**
+ * The top block of a column and the one under it, from its height, steepness
+ * (the biggest step to a neighbour) and biome. Shared with the distant terrain,
+ * so the two match where they meet.
+ */
+export function surfaceBlocks(c: Column, h: number, slope: number, x: number, z: number): { surface: number; under: number } {
+  const r = hash(x, z, 21);
+  if (h <= WATER_LEVEL) return { surface: r < 0.3 ? B.Gravel : B.Sand, under: B.Sand };
+  if (h <= WATER_LEVEL + 1 && c.u > 150) return { surface: B.Sand, under: B.Sand };
+  if (h >= c.snowLine) return { surface: B.Snow, under: B.Stone };
+  if (slope >= 4 && !(h >= -2 && nearDeck(x, z)))
+    return { surface: h > 18 && r < 0.3 ? B.Calcite : r < 0.22 ? B.Andesite : r < 0.32 ? B.Tuff : B.Stone, under: B.Stone };
+  if (slope >= 3 && c.mountain > 0.3) return { surface: r < 0.45 ? B.Stone : r < 0.65 ? B.CoarseDirt : B.Grass, under: B.Stone };
+  // Like the game's peaks: any slope steeper than about one block in two is bare rock.
+  if (slope >= 2 && c.rocky) return { surface: r < 0.2 ? B.Andesite : r < 0.28 ? B.Tuff : r < 0.36 ? B.CoarseDirt : B.Stone, under: B.Stone };
+  if (h >= c.snowLine - 4) return { surface: B.SnowyGrass, under: B.Dirt };
+  if (c.forest && r < 0.25 && !nearDeck(x, z)) return { surface: r < 0.2 ? B.Podzol : B.CoarseDirt, under: B.Dirt };
+  return { surface: B.Grass, under: B.Dirt };
+}
+
+/** Blocks trees grow on. */
+export const TREE_GROUND = new Set<number>([B.Grass, B.Podzol, B.CoarseDirt, B.SnowyGrass]);
+
+/**
+ * Trees stand on jittered grids, one candidate per cell; `keep` thins them out.
+ * Shared with the distant terrain, so trees out there stand where the game's would.
+ */
+export const TREE_GRIDS = {
+  cherry: { cell: 7, seed: 201, keep: (x: number, z: number) => hash(x, z, 203) >= 0.25 },
+  spruce: { cell: 4, seed: 211, keep: (x: number, z: number) => hash(x, z, 213) >= 0.3 },
+  broadleaf: { cell: 13, seed: 221, keep: (x: number, z: number) => hash(x, z, 223) >= 0.4 },
+};
+export function gridSpot(gx: number, gz: number, grid: { cell: number; seed: number }): [number, number] {
+  return [gx * grid.cell + Math.floor(hash(gx, gz, grid.seed) * grid.cell), gz * grid.cell + Math.floor(hash(gx, gz, grid.seed + 1) * grid.cell)];
+}
+/** Whether a tree's trunk is inside the voxel world (trees too near its edge are left to the distant terrain). */
+export const voxelTree = (x: number, z: number) =>
+  x >= BOUNDS.minX + 4 && x <= BOUNDS.maxX - 4 && z >= BOUNDS.minZ + 4 && z <= BOUNDS.maxZ - 4;
+
 /** Keep trees and tall plants off the deck and out of the foreground. */
 const nearDeck = (x: number, z: number) => x > -16 && x < 16 && z > -12;
 
@@ -470,31 +528,7 @@ function generateTerrain(w: World) {
         Math.abs(h - at(x, z + 1).h),
         Math.abs(h - at(x, z - 1).h),
       );
-      const r = hash(x, z, 21);
-      let surface: number;
-      let under: number = B.Dirt;
-      if (h <= WATER_LEVEL) {
-        surface = r < 0.3 ? B.Gravel : B.Sand;
-        under = B.Sand;
-      } else if (h <= WATER_LEVEL + 1 && c.u > 150) {
-        surface = B.Sand;
-        under = B.Sand;
-      } else if (h >= c.snowLine) {
-        surface = B.Snow;
-        under = B.Stone;
-      } else if (slope >= 4 && !(h >= -2 && nearDeck(x, z))) {
-        surface = h > 18 && r < 0.3 ? B.Calcite : r < 0.22 ? B.Andesite : r < 0.32 ? B.Tuff : B.Stone;
-        under = B.Stone;
-      } else if (slope >= 3 && c.mountain > 0.3) {
-        surface = r < 0.45 ? B.Stone : r < 0.65 ? B.CoarseDirt : B.Grass;
-        under = B.Stone;
-      } else if (h >= c.snowLine - 4) {
-        surface = B.SnowyGrass;
-      } else if (c.forest && r < 0.25 && !nearDeck(x, z)) {
-        surface = r < 0.2 ? B.Podzol : B.CoarseDirt;
-      } else {
-        surface = B.Grass;
-      }
+      const { surface, under } = surfaceBlocks(c, h, slope, x, z);
 
       for (let y = minY; y <= h; y++) {
         const depth = h - y;
@@ -535,37 +569,35 @@ function generateTerrain(w: World) {
   }
 
   // Trees on a jittered grid, by biome.
-  const trySpot = (cell: number, seed: number, fn: (x: number, z: number, c: Column) => void) => {
+  const trySpot = (grid: { cell: number; seed: number; keep: (x: number, z: number) => boolean }, fn: (x: number, z: number, c: Column) => void) => {
+    const { cell } = grid;
     for (let gx = Math.floor(minX / cell); gx <= Math.floor(maxX / cell); gx++)
       for (let gz = Math.floor(minZ / cell); gz <= Math.floor(maxZ / cell); gz++) {
-        const x = gx * cell + Math.floor(hash(gx, gz, seed) * cell);
-        const z = gz * cell + Math.floor(hash(gx, gz, seed + 1) * cell);
-        if (x < minX + 4 || x > maxX - 4 || z < minZ + 4 || z > maxZ - 4 || nearDeck(x, z)) continue;
+        const [x, z] = gridSpot(gx, gz, grid);
+        if (!voxelTree(x, z) || nearDeck(x, z) || !grid.keep(x, z)) continue;
         fn(x, z, at(x, z));
       }
   };
-  const ground = (x: number, z: number) => {
-    const id = w.get(x, at(x, z).h, z);
-    return id === B.Grass || id === B.Podzol || id === B.CoarseDirt || id === B.SnowyGrass;
-  };
+  const ground = (x: number, z: number) => TREE_GROUND.has(w.get(x, at(x, z).h, z));
   const clearPlant = (x: number, y: number, z: number) => {
     if (BLOCKS[w.get(x, y, z)]?.kind === "cross" || w.get(x, y, z) === B.PinkPetals) w.set(x, y, z, B.Air);
   };
-  trySpot(7, 201, (x, z, c) => {
-    if (!c.cherry || !ground(x, z) || hash(x, z, 203) < 0.25) return;
+  trySpot(TREE_GRIDS.cherry, (x, z, c) => {
+    if (!c.cherry || !ground(x, z)) return;
     clearPlant(x, c.h + 1, z);
     placeCherry(w, x, c.h + 1, z);
   });
-  trySpot(4, 211, (x, z, c) => {
-    if (!c.forest || !ground(x, z) || hash(x, z, 213) < 0.3) return;
+  trySpot(TREE_GRIDS.spruce, (x, z, c) => {
+    if (!c.forest || !ground(x, z)) return;
     clearPlant(x, c.h + 1, z);
     placeSpruce(w, x, c.h + 1, z);
   });
-  trySpot(13, 221, (x, z, c) => {
-    if (c.cherry || c.forest || !ground(x, z) || c.h < WATER_LEVEL + 2 || hash(x, z, 223) < 0.4) return;
+  trySpot(TREE_GRIDS.broadleaf, (x, z, c) => {
+    if (c.cherry || c.forest || !ground(x, z) || c.h < WATER_LEVEL + 2) return;
     clearPlant(x, c.h + 1, z);
-    if (hash(x, z, 225) < 0.35) placeOak(w, x, c.h + 1, z, 5 + Math.floor(hash(x, z, 5) * 2), B.BirchLog, B.BirchLeaves);
-    else placeOak(w, x, c.h + 1, z, 4 + Math.floor(hash(x, z, 5) * 3));
+    const { birch, height } = broadleafShape(x, z);
+    if (birch) placeOak(w, x, c.h + 1, z, height, B.BirchLog, B.BirchLeaves);
+    else placeOak(w, x, c.h + 1, z, height);
   });
 }
 

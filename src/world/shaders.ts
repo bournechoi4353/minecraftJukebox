@@ -227,16 +227,22 @@ void main() {
   if (albedo.a < alphaTest) discard;
   #endif
   #endif
+  // With MSAA, a pixel that a triangle only grazes (a swaying leaf face seen
+  // almost edge-on) is still shaded at the pixel's centre, outside the
+  // triangle, so its per-vertex values are extrapolated far past 0..1. Squared
+  // AO and the fourth power of lantern light then turned such a pixel into a
+  // blinding white point. Clamped, it's just an ordinary leaf pixel.
+  vec4 L = clamp(vLight, 0.0, 1.0);
   #ifdef USE_VCOLOR
-  albedo.rgb *= vColor;
+  albedo.rgb *= clamp(vColor, 0.0, 1.0);
   #endif
 
   vec3 N = normalize(vNormal);
   if (!gl_FrontFacing) N = -N;
-  float ao = vLight.x * vLight.x;
-  float sky = vLight.y;
-  float blk = vLight.z;
-  bool foliage = vLight.w > 0.0;
+  float ao = L.x * L.x;
+  float sky = L.y;
+  float blk = L.z;
+  bool foliage = L.w > 0.0;
   vec3 V = normalize(vWorld - cameraPosition);
 
   float ndl = dot(N, uSunDir);
@@ -389,12 +395,15 @@ export function waterMaterial(texture: THREE.Texture): THREE.ShaderMaterial {
 
         float sun = sunlight(vShadow);
         vec3 refl = skyColor(R);
-        refl += uSunColor * 30.0 * pow(max(dot(R, uSunDir), 0.0), 900.0) * sun;
+        // The sun's glint: kept broad and modest, or single wave pixels flash
+        // into pinpoint lights that bloom and flicker as the water moves.
+        refl += uSunColor * 5.0 * pow(max(dot(R, uSunDir), 0.0), 300.0) * sun;
         refl += uSunColor * 0.6 * pow(max(dot(R, uSunDir), 0.0), 40.0) * sun;
 
         // The game's water texture, faint, so it still reads as Minecraft water.
         float tex = dot(texture2D(map, vUv).rgb, vec3(0.333));
-        vec3 body = uTint * (0.35 + tex * 0.9) * (uSkyAmbient * vSky * vSky + uSunColor * 0.12 * sun);
+        float s = clamp(vSky, 0.0, 1.0);
+        vec3 body = uTint * (0.35 + tex * 0.9) * (uSkyAmbient * s * s + uSunColor * 0.12 * sun);
 
         vec3 col = mix(body, refl, clamp(fresnel * 0.92 + 0.06, 0.0, 1.0));
         float alpha = mix(0.72, 1.0, fresnel);
