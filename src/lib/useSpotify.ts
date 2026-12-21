@@ -18,6 +18,15 @@ export type SpotifyAction = "playpause" | "next" | "previous";
 
 const POLL_MS = 1000;
 
+/** What to tell the user when talking to the Spotify app fails. */
+export function friendlyError(error: string): string {
+  // -1743: the user hasn't allowed us to control Spotify yet.
+  if (error.includes("-1743") || error.toLowerCase().includes("not authorized")) {
+    return "Allow control in System Settings › Privacy › Automation";
+  }
+  return "Couldn't reach Spotify";
+}
+
 /** Polls the Spotify app while `active` (the panel is open). */
 export function useSpotify(active: boolean) {
   const [state, setState] = useState<SpotifyState | null>(null);

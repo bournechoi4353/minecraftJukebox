@@ -5,11 +5,20 @@ import { invoke } from "@tauri-apps/api/core";
 
 const CLIENT_ID = "54aefc0af9154ebfa9f728a0fea8ed42";
 const REDIRECT_URI = "http://127.0.0.1:1421/callback";
-const SCOPES = ["playlist-read-private", "playlist-read-collaborative", "user-library-read"];
+const SCOPES = [
+  "playlist-read-private",
+  "playlist-read-collaborative",
+  "user-library-read",
+  // Rearranging songs in your own playlists.
+  "playlist-modify-public",
+  "playlist-modify-private",
+];
+/** What rearranging a playlist needs (older logins were made without it). */
+export const EDIT_SCOPES = ["playlist-modify-public", "playlist-modify-private"];
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 const STORAGE_KEY = "jukebox.spotify.tokens";
 
-type Tokens = { accessToken: string; refreshToken: string; expiresAt: number };
+type Tokens = { accessToken: string; refreshToken: string; expiresAt: number; scope?: string };
 
 // ---------- storage (shared by both windows: same origin) ----------
 
@@ -49,6 +58,12 @@ export function isLoggedIn(): boolean {
   return load() !== null;
 }
 
+/** Whether the login was granted all of these permissions. */
+export function hasScopes(scopes: string[]): boolean {
+  const granted = new Set((load()?.scope ?? "").split(" "));
+  return scopes.every((s) => granted.has(s));
+}
+
 export function logout() {
   save(null);
 }
@@ -86,6 +101,7 @@ async function requestTokens(body: Record<string, string>) {
     // Spotify may or may not rotate the refresh token.
     refreshToken: json.refresh_token ?? load()?.refreshToken ?? "",
     expiresAt: Date.now() + (json.expires_in - 60) * 1000,
+    scope: json.scope ?? load()?.scope ?? "",
   });
 }
 

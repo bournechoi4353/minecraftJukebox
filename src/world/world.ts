@@ -427,7 +427,12 @@ export const LAYOUT = {
     [2, 5, -5],
     [9, 5, -5],
   ] as [number, number, number][],
-  standingLanterns: [[-5, 2, 1]] as [number, number, number][],
+  /** Down the railing, and either side of the view (those two also light the hole's walls at night). */
+  standingLanterns: [
+    [-5, 2, 1],
+    [-3, 2, 1],
+    [2, 1, 1],
+  ] as [number, number, number][],
   /** Album art, hung above the bookshelves. */
   painting: { x: 5, y: 4, z: -5, w: 2, h: 2 } as null | { x: number; y: number; z: number; w: number; h: number },
 };

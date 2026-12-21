@@ -1,6 +1,8 @@
-/* ---------- the hole opening ---------- */
+/* The panel shows one of two players: .drawer--standard (a compact Minecraft
+   GUI) or .drawer--scenic (the 3D world through a hole in the monitor). */
 
-/* The world never moves: the hole opens like a shutter from the button's side. */
+/* ---------- drop-down ---------- */
+
 .drawer {
   width: 100%;
   height: 100%;
@@ -10,18 +12,809 @@
 .sheet {
   width: 100%;
   height: 100%;
+}
+
+/* Standard: the GUI panel slides down from the button. */
+.drawer--standard {
+  display: flex;
+  justify-content: center;
+  padding: 4px 8px 14px;
+}
+
+.drawer--standard.drawer--up {
+  align-items: flex-end;
+  padding: 14px 8px 4px;
+}
+
+.drawer--standard .sheet {
+  filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.45));
+  transform: translateY(calc(-100% - 20px));
+  transition: transform 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.drawer--standard.drawer--up .sheet {
+  transform: translateY(calc(100% + 20px));
+}
+
+.drawer--standard .sheet.is-open {
+  transform: translateY(0);
+  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+/* Scenic: the world never moves; the hole opens like a shutter from the button's side. */
+.drawer--scenic .sheet {
   clip-path: inset(0 0 100% 0);
   transition: clip-path 160ms cubic-bezier(0.4, 0, 1, 1);
 }
 
-.drawer--up .sheet {
+.drawer--scenic.drawer--up .sheet {
   clip-path: inset(100% 0 0 0);
 }
 
-.drawer .sheet.is-open {
+.drawer--scenic .sheet.is-open {
   clip-path: inset(0 0 0 0);
   transition: clip-path 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+
+/* ==================== shared ==================== */
+
+@keyframes rainbow {
+  0% { color: hsl(0 100% 68%); }
+  17% { color: hsl(60 100% 62%); }
+  33% { color: hsl(120 100% 62%); }
+  50% { color: hsl(180 100% 62%); }
+  67% { color: hsl(240 100% 75%); }
+  83% { color: hsl(300 100% 70%); }
+  100% { color: hsl(360 100% 68%); }
+}
+
+/* ---------- tooltip ---------- */
+
+.mc-tooltip {
+  position: absolute;
+  z-index: 30;
+  max-width: 240px;
+  padding: 4px 6px 5px;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 12px;
+  line-height: 14px;
+  background: rgba(16, 0, 16, 0.94);
+  border: 2px solid rgba(16, 0, 16, 0.94);
+  box-shadow: inset 0 0 0 2px #2d0a63;
+  outline: 2px solid rgba(16, 0, 16, 0.94);
+  pointer-events: none;
+}
+
+.mc-tooltip > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-tooltip__title {
+  color: #fff;
+  text-shadow: 1px 1px 0 #3f3f3f;
+}
+
+.mc-tooltip__title.is-rare {
+  color: #55ffff;
+  text-shadow: 1px 1px 0 #153f3f;
+}
+
+.mc-tooltip__line {
+  color: #aaa;
+  text-shadow: 1px 1px 0 #2a2a2a;
+}
+
+/* ---------- Minecraft GUI buttons ---------- */
+
+.mc-gui-button {
+  height: 28px;
+  min-width: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: #e0e0e0;
+  text-shadow: 2px 2px 0 #3f3f3f;
+  background: none;
+  border-style: solid;
+  border-width: 6px;
+  border-image: url("/textures/gui/widget/button.png") 3 fill / 6px stretch;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+.mc-gui-button--wide {
+  min-width: 112px;
+}
+
+.mc-gui-button--small {
+  height: 24px;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  text-shadow: 1px 1px 0 #3f3f3f;
+}
+
+.mc-gui-button--tiny {
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  font-size: 11px;
+  text-shadow: 1px 1px 0 #3f3f3f;
+}
+
+.mc-gui-button:hover {
+  color: #ffffa0;
+  border-image-source: url("/textures/gui/widget/button_highlighted.png");
+}
+
+.mc-gui-button:active {
+  filter: brightness(0.85);
+}
+
+.mc-gui-button:disabled {
+  color: #a0a0a0;
+  text-shadow: none;
+  cursor: default;
+  border-image-source: url("/textures/gui/widget/button_disabled.png");
+}
+
+.mc-gui-button:focus {
+  outline: none;
+}
+
+/* ---------- inventory slots (music discs) ---------- */
+
+.slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: #8b8b8b;
+  border: 2px solid;
+  border-color: #373737 #fff #fff #373737;
+  cursor: pointer;
+}
+
+.slot img {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.slot:focus {
+  outline: none;
+}
+
+/* The game's white slot highlight. */
+.slot:not(.slot--empty):hover::after,
+.slot--gap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.slot--empty {
+  cursor: default;
+}
+
+/* Carrying a disc: only the gap where it would land is highlighted. */
+.is-dragging .slot:not(.slot--gap):hover::after {
+  content: none;
+}
+
+/* The disc under the mouse while it's being moved, like a held item. */
+.held-disc {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
+/* A message along the bottom of the disc grid. */
+.shelf-notice {
+  position: absolute;
+  z-index: 5;
+  left: 4px;
+  right: 16px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 13px;
+  text-align: center;
+  color: #fff;
+  text-shadow: 1px 1px 0 #3f3f3f;
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.shelf-notice__action {
+  flex: none;
+  padding: 0;
+  font: inherit;
+  color: #ffff55;
+  text-decoration: underline;
+  text-shadow: 1px 1px 0 #3f3f15;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.shelf-notice__action:hover {
+  color: #fff;
+}
+
+/* Enchantment glint (Liked Songs, the song that's playing). */
+.glint::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(170, 90, 255, 0.5) 35%,
+    transparent 50%,
+    rgba(170, 90, 255, 0.4) 65%,
+    transparent 80%
+  );
+  background-size: 300% 300%;
+  mix-blend-mode: screen;
+  animation: glint 3s linear infinite;
+}
+
+@keyframes glint {
+  from { background-position: 100% 0; }
+  to { background-position: 0 100%; }
+}
+
+/* ==================== standard player ==================== */
+
+/* ---------- Minecraft GUI panel ---------- */
+
+.mc-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  background: var(--mc-gui);
+  border: 2px solid #000;
+  box-shadow:
+    inset 2px 2px 0 var(--mc-gui-light),
+    inset -2px -2px 0 var(--mc-gui-dark);
+  /* Minecraft's notched pixel corners. */
+  clip-path: polygon(
+    2px 0,
+    calc(100% - 2px) 0,
+    100% 2px,
+    100% calc(100% - 2px),
+    calc(100% - 2px) 100%,
+    2px 100%,
+    0 calc(100% - 2px),
+    0 2px
+  );
+}
+
+.mc-panel__title {
+  color: var(--mc-gui-text);
+  font-size: 12px;
+  line-height: 14px;
+  padding-left: 2px;
+}
+
+/* Sunken "slot" look: dark top-left edge, light bottom-right edge. */
+.mc-slot {
+  border: 2px solid;
+  border-color: #373737 #fff #fff #373737;
+}
+
+/* ---------- the room ---------- */
+
+.room {
+  position: relative;
+  flex: none;
+  height: 262px;
+  border: 2px solid;
+  border-color: #373737 #fff #fff #373737;
+}
+
+.tiles {
+  display: grid;
+}
+
+.tiles img {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.room__wall,
+.room__floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+}
+
+.room__wall {
+  top: 0;
+  bottom: 20px;
+}
+
+.room__floor {
+  bottom: 0;
+  height: 20px;
+}
+
+.room__wall::after,
+.room__floor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+/* Dim the wall and darken its edges so the blocks in front pop. */
+.room__wall::after {
+  box-shadow:
+    inset 0 0 0 999px rgba(20, 10, 0, 0.35),
+    inset 0 0 40px rgba(0, 0, 0, 0.55);
+}
+
+.room__floor::after {
+  box-shadow:
+    inset 0 4px 0 rgba(0, 0, 0, 0.35),
+    inset 0 0 0 999px rgba(0, 0, 0, 0.15);
+}
+
+.bookshelf {
+  position: absolute;
+  bottom: 16px;
+  display: grid;
+  grid-template-columns: repeat(2, 48px);
+  grid-auto-rows: 48px;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+/* One block = one playlist. */
+.shelf-block {
+  position: relative;
+  display: block;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.shelf-block img {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.shelf-block.is-empty {
+  cursor: default;
+}
+
+/* Thin dark outline on the block you're pointing at, like in game. */
+.shelf-block:not(.is-empty):hover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  outline: 2px solid rgba(0, 0, 0, 0.8);
+  outline-offset: -2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.shelf-block:focus {
+  outline: none;
+}
+
+/* Tooltips open toward the middle of the room. */
+.bookshelf .mc-tooltip {
+  bottom: auto;
+  top: 4px;
+  transform: none;
+}
+
+.bookshelf--left .mc-tooltip {
+  left: calc(100% + 6px);
+}
+
+.bookshelf--right .mc-tooltip {
+  left: auto;
+  right: calc(100% + 6px);
+}
+
+.room__banner {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 88px;
+  transform: translateX(-50%);
+  max-width: 280px;
+  white-space: nowrap;
+  padding: 3px 6px;
+  font-size: 10px;
+  line-height: 12px;
+  text-align: center;
+  color: #fff;
+  text-shadow: 1px 1px 0 #3f3f3f;
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.room__page {
+  position: absolute;
+  z-index: 5;
+  top: 14px;
+}
+
+.room__page--prev {
+  left: 12px;
+}
+
+.room__page--next {
+  right: 12px;
+}
+
+.bookshelf--left {
+  left: 12px;
+}
+
+.bookshelf--right {
+  right: 12px;
+}
+
+/* A 64px oak frame (planks at 4x) holding 24x24 album art at 2x. */
+.painting {
+  position: absolute;
+  top: 16px;
+  left: calc(50% - 32px);
+  width: 64px;
+  height: 64px;
+  outline: 2px solid #2b1d0e;
+  box-shadow: 0 4px 0 2px rgba(0, 0, 0, 0.3);
+}
+
+.painting__frame {
+  position: absolute;
+  inset: 0;
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+  filter: brightness(0.75);
+}
+
+.painting canvas {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 48px;
+  height: 48px;
+  background: #3b2a17;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  transition: opacity 200ms;
+}
+
+/* ---------- jukebox (isometric CSS cube) ---------- */
+
+.jukebox-spot {
+  --size: 72px;
+  position: absolute;
+  left: calc(50% - var(--size) / 2);
+  bottom: 35px;
+  width: var(--size);
+  height: var(--size);
+  cursor: pointer;
+}
+
+.jukebox {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(-30deg) rotateY(45deg);
+}
+
+.jukebox__face {
+  position: absolute;
+  inset: 0;
+  background: url("/textures/block/jukebox_side.png") 0 0 / 100% 100%;
+  image-rendering: pixelated;
+  backface-visibility: hidden;
+}
+
+.jukebox__face--top {
+  background-image: url("/textures/block/jukebox_top.png");
+  transform: rotateX(90deg) translateZ(calc(var(--size) / 2));
+}
+
+/* Minecraft-style shading: top is brightest, sides darker. */
+.jukebox__face--front {
+  transform: translateZ(calc(var(--size) / 2));
+  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.4);
+}
+
+.jukebox__face--back {
+  transform: rotateY(180deg) translateZ(calc(var(--size) / 2));
+  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.4);
+}
+
+.jukebox__face--left {
+  transform: rotateY(-90deg) translateZ(calc(var(--size) / 2));
+  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.2);
+}
+
+.jukebox__face--right {
+  transform: rotateY(90deg) translateZ(calc(var(--size) / 2));
+  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.2);
+}
+
+/* Thin black edges when you "look at" the block, like in game. */
+.jukebox-spot:hover .jukebox__face {
+  outline: 1px solid rgba(0, 0, 0, 0.75);
+  outline-offset: -1px;
+}
+
+/* ---------- note particles ---------- */
+
+.notes {
+  position: absolute;
+  left: 50%;
+  bottom: 118px;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.note {
+  position: absolute;
+  left: calc(var(--x) - 8px);
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  -webkit-mask: url("/textures/particle/note.png") center / 16px 16px no-repeat;
+  mask: url("/textures/particle/note.png") center / 16px 16px no-repeat;
+  image-rendering: pixelated;
+  animation: note-rise 1600ms linear forwards;
+}
+
+@keyframes note-rise {
+  0% {
+    transform: translateY(0) scale(0.6);
+    opacity: 0;
+  }
+  10% {
+    transform: translateY(-6px) scale(1);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-80px) scale(1);
+    opacity: 0;
+  }
+}
+
+/* Tooltips in the room show when you point at a block, above it. */
+.mc-panel .mc-tooltip {
+  z-index: 10;
+  max-width: 230px;
+  font-size: 11px;
+  line-height: 13px;
+}
+
+/* (Low specificity, so the bookshelves can open theirs to the side.) */
+.mc-panel :where(.mc-tooltip:not(.mc-tooltip--float)) {
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  opacity: 0;
+  transition: opacity 80ms;
+}
+
+.mc-panel :hover > .mc-tooltip {
+  opacity: 1;
+  transition-delay: 250ms;
+}
+
+/* ---------- now playing ---------- */
+
+.now-playing {
+  flex: none;
+  height: 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 8px;
+  background: #1f1f1f;
+  border: 2px solid;
+  border-color: #373737 #fff #fff #373737;
+  font-size: 12px;
+  line-height: 14px;
+}
+
+.now-playing--muted {
+  color: #aaa;
+  text-align: center;
+  text-shadow: 1px 1px 0 #000;
+}
+
+.now-playing__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+  animation: rainbow 2.4s linear infinite;
+}
+
+.now-playing__text.is-paused {
+  animation: none;
+  color: #aaa;
+}
+
+
+/* Experience-bar style progress. */
+.xp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.xp__time {
+  flex: none;
+  width: 34px;
+  color: #80ff20;
+  font-size: 10px;
+  line-height: 10px;
+  text-shadow: 1px 1px 0 #000;
+}
+
+.xp__time:last-child {
+  text-align: right;
+}
+
+.xp__bar {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  background: #2c2c2c;
+  border: 1px solid #000;
+}
+
+.xp__fill {
+  height: 100%;
+  background: linear-gradient(#b8ff70, #80ff20 50%, #4c9e10);
+  transition: width 250ms linear;
+}
+
+/* Notches like the real XP bar. */
+.xp__bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(10% - 2px),
+    rgba(0, 0, 0, 0.55) calc(10% - 2px) 10%
+  );
+}
+
+/* ---------- controls ---------- */
+
+.controls {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* ---------- inventory (a bookshelf's songs) ---------- */
+
+.inventory {
+  position: relative;
+  flex: none;
+  height: 262px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inventory__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 2px;
+}
+
+.inventory__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mc-gui-text);
+  font-size: 12px;
+}
+
+.inventory__count {
+  color: var(--mc-gui-text);
+  font-size: 11px;
+}
+
+.inventory__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.inventory__grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(11, 36px);
+  grid-auto-rows: 36px;
+  justify-content: center;
+  align-content: start;
+}
+
+/* Minecraft creative-tab style scrollbar. */
+.inventory__grid::-webkit-scrollbar {
+  width: 12px;
+}
+
+.inventory__grid::-webkit-scrollbar-track {
+  background: #8b8b8b;
+  border: 2px solid;
+  border-color: #373737 #fff #fff #373737;
+}
+
+.inventory__grid::-webkit-scrollbar-thumb {
+  background: #c6c6c6;
+  border: 2px solid;
+  border-color: #fff #555 #555 #fff;
+}
+
+.inventory__message,
+.inventory__loading {
+  display: grid;
+  place-items: center;
+  color: var(--mc-gui-text);
+  font-size: 12px;
+  text-align: center;
+  padding: 0 24px;
+}
+
+.inventory__message {
+  flex: 1;
+}
+
+.inventory__loading {
+  position: absolute;
+  inset: 0;
+  background: rgba(198, 198, 198, 0.6);
+}
+
+/* ==================== Scenic ==================== */
 
 /* Square and opaque, no floating-card shadow: it should read as a cut, not a card. */
 .portal {
@@ -102,6 +895,7 @@
 
 .hotbar__button {
   position: absolute;
+  color: #fff;
   top: 6px;
   width: 32px;
   height: 32px;
@@ -139,15 +933,6 @@
   animation: rainbow 2.4s linear infinite;
 }
 
-@keyframes rainbow {
-  0% { color: hsl(0 100% 68%); }
-  17% { color: hsl(60 100% 62%); }
-  33% { color: hsl(120 100% 62%); }
-  50% { color: hsl(180 100% 62%); }
-  67% { color: hsl(240 100% 75%); }
-  83% { color: hsl(300 100% 70%); }
-  100% { color: hsl(360 100% 68%); }
-}
 
 /* Chat-style status line, bottom left like the game's chat. */
 .chat {
@@ -178,43 +963,6 @@
   color: #fff;
   font-size: 12px;
   text-shadow: 1px 1px 0 #3f3f3f;
-}
-
-/* ---------- tooltip ---------- */
-
-.mc-tooltip {
-  position: absolute;
-  z-index: 30;
-  max-width: 240px;
-  padding: 4px 6px 5px;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 14px;
-  background: rgba(16, 0, 16, 0.94);
-  border: 2px solid rgba(16, 0, 16, 0.94);
-  box-shadow: inset 0 0 0 2px #2d0a63;
-  outline: 2px solid rgba(16, 0, 16, 0.94);
-  pointer-events: none;
-}
-
-.mc-tooltip > div {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mc-tooltip__title {
-  color: #fff;
-  text-shadow: 1px 1px 0 #3f3f3f;
-}
-
-.mc-tooltip__title.is-rare {
-  color: #55ffff;
-  text-shadow: 1px 1px 0 #153f3f;
-}
-
-.mc-tooltip__line {
-  color: #aaa;
-  text-shadow: 1px 1px 0 #2a2a2a;
 }
 
 /* ---------- GUI screen (opened bookshelf) ---------- */
@@ -266,6 +1014,10 @@
   text-overflow: ellipsis;
 }
 
+.container__body {
+  position: relative;
+}
+
 .container__grid {
   position: relative;
   max-height: 180px;
@@ -310,98 +1062,11 @@
   background: rgba(198, 198, 198, 0.6);
 }
 
-.slot {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  background: #8b8b8b;
-  border: 2px solid;
-  border-color: #373737 #fff #fff #373737;
-  cursor: pointer;
-}
-
-.slot img {
-  display: block;
-  image-rendering: pixelated;
-}
-
-.slot:focus {
-  outline: none;
-}
-
-/* The game's white slot highlight. */
-.slot:not(.slot--empty):hover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 255, 255, 0.45);
-}
-
-.slot--empty {
-  cursor: default;
-}
-
-/* Enchantment glint (the song that's playing). */
-.glint::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(170, 90, 255, 0.5) 35%,
-    transparent 50%,
-    rgba(170, 90, 255, 0.4) 65%,
-    transparent 80%
-  );
-  background-size: 300% 300%;
-  mix-blend-mode: screen;
-  animation: glint 3s linear infinite;
-}
-
-@keyframes glint {
-  from { background-position: 100% 0; }
-  to { background-position: 0 100%; }
-}
-
-/* ---------- Minecraft GUI buttons ---------- */
-
-.mc-gui-button {
+/* Scenic's buttons are drawn at GUI scale like the rest of its HUD. */
+.portal .mc-gui-button {
   height: 24px;
   min-width: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  gap: 0;
   padding: 0 6px;
-  font: inherit;
-  font-size: 12px;
-  color: #e0e0e0;
   text-shadow: 1px 1px 0 #3f3f3f;
-  background: none;
-  border-style: solid;
-  border-width: 6px;
-  border-image: url("/textures/gui/widget/button.png") 3 fill / 6px stretch;
-  image-rendering: pixelated;
-  cursor: pointer;
-}
-
-.mc-gui-button:hover {
-  color: #ffffa0;
-  border-image-source: url("/textures/gui/widget/button_highlighted.png");
-}
-
-.mc-gui-button:disabled {
-  color: #a0a0a0;
-  text-shadow: none;
-  cursor: default;
-  border-image-source: url("/textures/gui/widget/button_disabled.png");
-}
-
-.mc-gui-button:focus {
-  outline: none;
 }

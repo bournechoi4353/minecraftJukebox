@@ -16,8 +16,10 @@ use tauri::{
 
 const BUTTON: &str = "button";
 const PANEL: &str = "panel";
-/// Logical size of the drop-down panel window (must match tauri.conf.json).
-const PANEL_SIZE: (f64, f64) = (1024.0, 576.0);
+/// Logical size of the drop-down panel: the standard player (must match
+/// tauri.conf.json), or the Scenic 3D view.
+const STANDARD_SIZE: (f64, f64) = (480.0, 400.0);
+const SCENIC_SIZE: (f64, f64) = (1024.0, 576.0);
 /// How close (logical px) the button must be to a screen edge to snap onto it.
 const SNAP_DISTANCE: f64 = 24.0;
 
@@ -41,29 +43,51 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
 
-// ---------- button position persistence ----------
+// ---------- saved state (button position, settings) ----------
 
-fn pos_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|dir| dir.join("button.json"))
+fn config_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join(name))
 }
 
-fn load_pos(app: &AppHandle) -> Option<ButtonPos> {
-    let text = fs::read_to_string(pos_file(app)?).ok()?;
+fn load_json<T: for<'de> Deserialize<'de>>(app: &AppHandle, name: &str) -> Option<T> {
+    let text = fs::read_to_string(config_file(app, name)?).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-fn save_pos(app: &AppHandle, pos: ButtonPos) {
-    if let Some(file) = pos_file(app) {
+fn save_json<T: Serialize>(app: &AppHandle, name: &str, value: &T) {
+    if let Some(file) = config_file(app, name) {
         if let Some(dir) = file.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        if let Ok(json) = serde_json::to_string(&pos) {
+        if let Ok(json) = serde_json::to_string(value) {
             let _ = fs::write(file, json);
         }
     }
+}
+
+fn load_pos(app: &AppHandle) -> Option<ButtonPos> {
+    load_json(app, "button.json")
+}
+
+fn save_pos(app: &AppHandle, pos: ButtonPos) {
+    save_json(app, "button.json", &pos);
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    /// The windowed panel shows the Scenic 3D view instead of the standard player.
+    scenic_panel: bool,
+}
+
+fn save_settings(app: &AppHandle) {
+    save_json(
+        app,
+        "settings.json",
+        &Settings {
+            scenic_panel: SCENIC_PANEL.load(Ordering::SeqCst),
+        },
+    );
 }
 
 /// Top-center of the main display, just under the menu bar.
@@ -135,8 +159,35 @@ fn snap_and_save(app: &AppHandle) {
 
 // ---------- panel placement ----------
 
-/// Full-screen mode: the panel covers the whole display the button is on.
+/// Full-screen mode: the panel covers the whole display the button is on (always Scenic).
 static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// The windowed panel's style: the standard player, or the Scenic 3D view.
+static SCENIC_PANEL: AtomicBool = AtomicBool::new(false);
+
+/// Which player the panel shows; sent with "panel:mode" whenever it changes.
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+struct PanelMode {
+    fullscreen: bool,
+    /// Showing Scenic right now.
+    scenic: bool,
+    /// The style chosen for the windowed panel.
+    scenic_panel: bool,
+}
+
+fn panel_mode_now() -> PanelMode {
+    let fullscreen = FULLSCREEN.load(Ordering::SeqCst);
+    let scenic_panel = SCENIC_PANEL.load(Ordering::SeqCst);
+    PanelMode {
+        fullscreen,
+        scenic: fullscreen || scenic_panel,
+        scenic_panel,
+    }
+}
+
+fn emit_mode(app: &AppHandle) {
+    let _ = app.emit("panel:mode", panel_mode_now());
+}
 
 /// Place the panel under the button (or above it if there's no room below), or
 /// over the button's whole display in full-screen mode. Works in logical points
@@ -169,7 +220,11 @@ fn position_panel(app: &AppHandle) -> Direction {
         return Direction::Down;
     }
 
-    let (pw, ph) = PANEL_SIZE;
+    let (pw, ph) = if SCENIC_PANEL.load(Ordering::SeqCst) {
+        SCENIC_SIZE
+    } else {
+        STANDARD_SIZE
+    };
     set_panel_size(&panel, LogicalSize::new(pw, ph));
     let margin = 8.0;
     let overlap = 6.0; // tuck the panel slightly under the button
@@ -242,6 +297,8 @@ fn set_level(win: &WebviewWindow, level: isize) {
 
 fn set_fullscreen_mode(app: &AppHandle, on: bool) {
     FULLSCREEN.store(on, Ordering::SeqCst);
+    // Tell the panel first, so it switches player before the window resizes.
+    emit_mode(app);
     apply_window_levels(app);
     let visible = window(app, PANEL)
         .and_then(|p| p.is_visible().ok())
@@ -255,6 +312,7 @@ fn set_fullscreen_mode(app: &AppHandle, on: bool) {
 
 pub(crate) fn open_panel(app: &AppHandle) {
     let Some(panel) = window(app, PANEL) else { return };
+    emit_mode(app);
     let dir = position_panel(app);
     let _ = panel.show();
     let _ = panel.set_focus();
@@ -347,6 +405,25 @@ fn toggle_fullscreen(app: AppHandle) {
 }
 
 #[tauri::command]
+fn panel_mode() -> PanelMode {
+    panel_mode_now()
+}
+
+/// Choose the windowed panel's style (full screen is always Scenic).
+#[tauri::command]
+fn set_scenic_panel(app: AppHandle, on: bool) {
+    SCENIC_PANEL.store(on, Ordering::SeqCst);
+    save_settings(&app);
+    emit_mode(&app);
+    let visible = window(&app, PANEL)
+        .and_then(|p| p.is_visible().ok())
+        .unwrap_or(false);
+    if visible && !FULLSCREEN.load(Ordering::SeqCst) {
+        position_panel(&app);
+    }
+}
+
+#[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
 }
@@ -377,6 +454,8 @@ pub fn run() {
             quit,
             fullscreen_state,
             toggle_fullscreen,
+            panel_mode,
+            set_scenic_panel,
             display::panel_geometry,
             display::cursor_in_panel,
             spotify::spotify_state,
@@ -390,6 +469,8 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let handle = app.handle().clone();
+            let settings: Settings = load_json(&handle, "settings.json").unwrap_or_default();
+            SCENIC_PANEL.store(settings.scenic_panel, Ordering::SeqCst);
             if let Some(button) = window(&handle, BUTTON) {
                 if let Some(pos) = restored_button_pos(&handle, &button)
                     .or_else(|| default_button_pos(&button))

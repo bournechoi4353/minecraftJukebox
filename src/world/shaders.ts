@@ -204,6 +204,9 @@ uniform float alphaTest;
 uniform vec3 uSkyAmbient;
 uniform vec3 uGroundAmbient;
 uniform vec3 uBlockColor;
+#ifdef LAMP_COUNT
+uniform vec3 uLamps[LAMP_COUNT];
+#endif
 varying vec2 vUv;
 varying vec3 vNormal;
 varying vec4 vLight;
@@ -257,6 +260,13 @@ void main() {
   float up = N.y * 0.5 + 0.5;
   vec3 ambient = mix(uGroundAmbient, uSkyAmbient, up) * (sky * sky) * ao;
   // Lantern light falls off a little faster than the game's, so it pools around the lantern.
+  #ifdef LAMP_COUNT
+  // The hole's walls aren't part of the block grid, so they work out lantern
+  // light for themselves: level 15 at each lantern, one less per block away.
+  float level = 0.0;
+  for (int i = 0; i < LAMP_COUNT; i++) level = max(level, 15.0 - distance(vWorld, uLamps[i]));
+  blk = max(blk, level / 15.0);
+  #endif
   float b = blk * blk * blk * blk;
   vec3 lantern = uBlockColor * b * mix(0.6, 1.0, ao);
 
@@ -290,6 +300,8 @@ export type BlockMaterialOptions = {
   smoothCutout?: boolean;
   /** Even fill light from the world (for the hole's walls, which face away from it). */
   fill?: boolean;
+  /** Lanterns (world positions) that light this mesh directly, for meshes outside the block grid. */
+  lamps?: THREE.Vector3[];
 };
 
 export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
@@ -299,12 +311,14 @@ export function blockMaterial(o: BlockMaterialOptions): THREE.ShaderMaterial {
   if (o.vertexColors) defines.USE_VCOLOR = "";
   if (o.smoothCutout) defines.SMOOTH_CUTOUT = "";
   if (o.fill) defines.FILL = "";
+  if (o.lamps?.length) defines.LAMP_COUNT = String(o.lamps.length);
   const m = new THREE.ShaderMaterial({
     defines,
     uniforms: {
       ...shared,
       map: { value: o.map ?? null },
       alphaTest: { value: o.alphaTest ?? 0 },
+      ...(o.lamps?.length ? { uLamps: { value: o.lamps } } : {}),
     },
     vertexShader: BLOCK_VERTEX,
     fragmentShader: BLOCK_FRAGMENT,

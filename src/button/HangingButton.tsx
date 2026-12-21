@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Menu, PredefinedMenuItem } from "@tauri-apps/api/menu";
+import { CheckMenuItem, Menu, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { play, preload, SOUNDS } from "../lib/sound";
 import { isLoggedIn, logout } from "../lib/spotifyAuth";
@@ -58,13 +58,33 @@ export function HangingButton() {
   async function onContextMenu(e: React.MouseEvent) {
     e.preventDefault();
     const fullscreen = await invoke<boolean>("fullscreen_state").catch(() => false);
+    const { scenicPanel: scenic } = await invoke<{ scenicPanel: boolean }>("panel_mode").catch(() => ({ scenicPanel: false }));
+    // The windowed panel's style; full screen is always Scenic.
+    const style = await Submenu.new({
+      text: "Panel Style",
+      items: [
+        await CheckMenuItem.new({
+          id: "style-standard",
+          text: "Standard",
+          checked: !scenic,
+          action: () => void invoke("set_scenic_panel", { on: false }),
+        }),
+        await CheckMenuItem.new({
+          id: "style-scenic",
+          text: "Scenic",
+          checked: scenic,
+          action: () => void invoke("set_scenic_panel", { on: true }),
+        }),
+      ],
+    });
     const menu = await Menu.new({
       items: [
         {
           id: "fullscreen",
-          text: fullscreen ? "Exit Full Screen" : "Full Screen",
+          text: fullscreen ? "Exit Full Screen" : "Scenic Full Screen",
           action: () => void invoke("toggle_fullscreen"),
         },
+        style,
         {
           id: "reset",
           text: "Move Button Back to Top",

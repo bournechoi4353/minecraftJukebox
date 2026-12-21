@@ -197,7 +197,12 @@ async function createEngine(canvas: HTMLCanvasElement) {
   const frameTex = textures.get("dark_oak_planks")!.clone();
   frameTex.wrapS = frameTex.wrapT = THREE.RepeatWrapping;
   frameTex.needsUpdate = true;
-  const hole = new HoleView(blockMaterial({ map: frameTex, fill: true }));
+  // The walls catch the light of every lantern (the flame sits about a third of the way up the block).
+  const lamps = [
+    ...LAYOUT.standingLanterns.map(([x, y, z]) => new THREE.Vector3(x + 0.5, y + 0.3, z + 0.5)),
+    ...LAYOUT.hangingLanterns.map(([x, y, z]) => new THREE.Vector3(x + 0.5, y + 0.3, z + 0.5)),
+  ];
+  const hole = new HoleView(blockMaterial({ map: frameTex, fill: true, lamps }));
   scene.add(hole.frame);
 
   // ---------- the bookshelves (meshed separately so they can change with the library) ----------
@@ -492,7 +497,11 @@ export function WorldView({ active, playing, artworkUrl, shelves, onHover, onCli
       observer?.disconnect();
       void unMoved.then((f) => f());
       void unResized.then((f) => f());
+      // Switching to the standard player (or leaving full screen for it) unmounts
+      // the world: give its GPU memory back right away.
       engineRef.current?.renderer.dispose();
+      engineRef.current?.renderer.forceContextLoss();
+      engineRef.current = null;
     };
   }, []);
 

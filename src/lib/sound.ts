@@ -6,6 +6,7 @@ export const SOUNDS = {
   bookOpen: "/sounds/item/book/open_flip1.wav",
   bookClose: "/sounds/item/book/close_put1.wav",
   discInsert: "/sounds/block/chiseled_bookshelf/insert1.wav",
+  discPickup: "/sounds/block/chiseled_bookshelf/pickup1.wav",
 } as const;
 
 const ctx = new AudioContext();

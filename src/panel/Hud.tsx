@@ -2,42 +2,9 @@
 // the hotbar (playback controls).
 
 import { useEffect, useState } from "react";
-import type { SpotifyAction, SpotifyState } from "../lib/useSpotify";
+import { friendlyError, type SpotifyAction, type SpotifyState } from "../lib/useSpotify";
 import { discFor } from "../lib/discs";
-
-function friendlyError(error: string): string {
-  if (error.includes("-1743") || error.toLowerCase().includes("not authorized")) {
-    return "Allow control in System Settings › Privacy › Automation";
-  }
-  return "Couldn't reach Spotify";
-}
-
-// ---------- pixel icons for the hotbar ----------
-
-const ICONS = {
-  play: ["#.....", "###...", "#####.", "######", "#####.", "###...", "#....."],
-  pause: ["##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##"],
-  next: ["#...#...#", "##..##..#", "###.###.#", "#########", "###.###.#", "##..##..#", "#...#...#"],
-  previous: ["#...#...#", "#..##..##", "#.###.###", "#########", "#.###.###", "#..##..##", "#...#...#"],
-};
-
-function PixelIcon({ rows, scale = 2 }: { rows: string[]; scale?: number }) {
-  const w = rows[0].length;
-  const h = rows.length;
-  const pixels = rows.flatMap((row, y) =>
-    [...row].map((c, x) => (c === "#" ? [x, y] : null)).filter((p): p is number[] => p !== null),
-  );
-  return (
-    <svg width={(w + 1) * scale} height={(h + 1) * scale} viewBox={`0 0 ${w + 1} ${h + 1}`} shapeRendering="crispEdges" aria-hidden>
-      {pixels.map(([x, y]) => (
-        <rect key={`s${x},${y}`} x={x + 1} y={y + 1} width={1} height={1} fill="#3f3f3f" />
-      ))}
-      {pixels.map(([x, y]) => (
-        <rect key={`p${x},${y}`} x={x} y={y} width={1} height={1} fill="#fff" />
-      ))}
-    </svg>
-  );
-}
+import { ICONS, PixelIcon } from "./PixelIcon";
 
 // ---------- HUD ----------
 

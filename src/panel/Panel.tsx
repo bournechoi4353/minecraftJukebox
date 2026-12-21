@@ -1,49 +1,55 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// The drop-down panel. It shows one of two players: the standard one (a
+// compact Minecraft GUI) or Scenic (the 3D world through a hole in the
+// monitor). The windowed panel shows whichever you picked; full screen is
+// always Scenic. This shell keeps what both share: opening and closing,
+// keyboard shortcuts, Spotify, and the open bookshelf.
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useSpotify, type SpotifyAction } from "../lib/useSpotify";
+import { useSpotify, type SpotifyAction, type SpotifyState } from "../lib/useSpotify";
 import { useLibrary } from "../lib/useLibrary";
 import type { Playlist, Track } from "../lib/spotifyApi";
 import { play, SOUNDS } from "../lib/sound";
-import { WorldView, type HoverInfo, type ShelfSlot, type Target } from "../world/WorldView";
-import { LAYOUT } from "../world/world";
-import { ShelfView } from "./ShelfView";
-import { Hud } from "./Hud";
-import { guiZoom, Tooltip, tooltipStyle } from "./Tooltip";
+import { StandardPlayer } from "./StandardPlayer";
+import { ScenicPlayer } from "./ScenicPlayer";
 
 type Direction = "down" | "up";
+type PanelMode = { fullscreen: boolean; scenic: boolean };
 
-/** Must match the CSS close transition. */
+/** Must match the CSS close transitions. */
 const CLOSE_MS = 160;
-const SHELVES_PER_PAGE = LAYOUT.shelves.length;
-/** How long the HUD stays up after the mouse stops moving. */
-const HUD_IDLE_MS = 2500;
+
+/** What both players get. */
+export type PlayerProps = {
+  open: boolean;
+  state: SpotifyState | null;
+  error: string | null;
+  library: ReturnType<typeof useLibrary>;
+  /** The bookshelf (playlist) that's open, if any. */
+  shelf: Playlist | null;
+  onAction: (action: SpotifyAction) => void;
+  /** A bookshelf was clicked: open its playlist, or connect Spotify if it's empty. */
+  onShelfClick: (playlist: Playlist | null) => void;
+  onCloseShelf: () => void;
+  onPlay: (track: Track) => void;
+};
 
 export function Panel() {
   const [direction, setDirection] = useState<Direction>("down");
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<PanelMode>({ fullscreen: false, scenic: false });
   const [shelf, setShelf] = useState<Playlist | null>(null);
-  const [hover, setHover] = useState<HoverInfo>(null);
-  const [page, setPage] = useState(0);
-  const [hudVisible, setHudVisible] = useState(true);
-  const [zoom, setZoom] = useState(guiZoom);
-  const hudTimer = useRef(0);
-  const portal = useRef<HTMLDivElement>(null);
   // Each open/close bumps this so a stale close timer can't hide a reopened panel.
   const generation = useRef(0);
   const shelfRef = useRef(shelf);
   shelfRef.current = shelf;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const { state, error, control, refresh } = useSpotify(open);
   const library = useLibrary(open);
-
-  /** Show the HUD while the mouse is moving over the hole; let it fade when it rests or leaves. */
-  const wakeHud = useCallback((ms = HUD_IDLE_MS) => {
-    setHudVisible(true);
-    window.clearTimeout(hudTimer.current);
-    hudTimer.current = window.setTimeout(() => setHudVisible(false), ms);
-  }, []);
 
   const close = useCallback(() => {
     const gen = ++generation.current;
@@ -54,13 +60,14 @@ export function Panel() {
   }, []);
 
   useEffect(() => {
+    void invoke<PanelMode | null>("panel_mode").then((m) => m && setMode(m), () => {});
+    const unMode = listen<PanelMode>("panel:mode", (e) => setMode(e.payload));
     const unOpen = listen<Direction>("panel:open", (e) => {
       generation.current++;
       setDirection(e.payload);
       setOpen(false);
       // Let the closed state paint first so the opening animates.
       window.setTimeout(() => setOpen(true), 16);
-      wakeHud();
     });
     const unClose = listen("panel:close", close);
     const onKey = (e: KeyboardEvent) => {
@@ -74,48 +81,25 @@ export function Panel() {
       // Esc closes an open bookshelf first (like closing a chest), then the
       // panel, except in full screen, which stays until you leave it.
       if (shelfRef.current) setShelf(null);
-      else void invoke<boolean>("fullscreen_state").then((full) => !full && close(), close);
+      else if (!modeRef.current.fullscreen) close();
     };
-    const onResize = () => setZoom(guiZoom());
     window.addEventListener("keydown", onKey);
-    window.addEventListener("resize", onResize);
     return () => {
+      void unMode.then((f) => f());
       void unOpen.then((f) => f());
       void unClose.then((f) => f());
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", onResize);
     };
-  }, [close, wakeHud]);
+  }, [close]);
 
-  // ---------- library → bookshelves ----------
-
-  const pages = Math.max(1, Math.ceil(library.playlists.length / SHELVES_PER_PAGE));
-  const currentPage = Math.min(page, pages - 1);
-  const onPage = library.playlists.slice(currentPage * SHELVES_PER_PAGE, (currentPage + 1) * SHELVES_PER_PAGE);
-  const ready = library.status === "ready";
-
-  const shelves: ShelfSlot[] = useMemo(
-    () =>
-      Array.from({ length: SHELVES_PER_PAGE }, (_, i) => {
-        const pl = onPage[i];
-        if (!ready) return { look: "bookshelf" };
-        return pl ? { look: "bookshelf", glint: pl.kind === "liked" } : { look: "empty" };
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, onPage.map((p) => p.id + p.kind).join("|")],
-  );
-
-  const act = (action: SpotifyAction) => {
+  const onAction = (action: SpotifyAction) => {
     play(SOUNDS.click, 0.5);
     void control(action);
   };
 
-  const onWorldClick = (target: Target) => {
-    if (target.kind === "jukebox") return act("playpause");
-    const playlist = onPage[target.index] ?? null;
+  const onShelfClick = (playlist: Playlist | null) => {
     if (playlist) {
       play(SOUNDS.bookOpen, 0.6);
-      setHover(null);
       setShelf(playlist);
     } else if (!library.connected) {
       play(SOUNDS.click, 0.5);
@@ -126,10 +110,15 @@ export function Panel() {
     }
   };
 
-  const playTrack = async (track: Track) => {
+  const onCloseShelf = () => {
+    play(SOUNDS.click, 0.5);
+    setShelf(null);
+  };
+
+  const onPlay = async (track: Track) => {
     if (!shelf) return;
     play(SOUNDS.discInsert, 0.7);
-    // Close the "chest" so you see the jukebox start up.
+    // Close the shelf so you see the jukebox start up.
     setShelf(null);
     try {
       await invoke("spotify_play", { trackUri: track.uri, contextUri: shelf.uri });
@@ -138,100 +127,15 @@ export function Panel() {
     }
   };
 
-  const playing = state?.status === "playing";
-
-  // ---------- tooltip for what the mouse points at ----------
-
-  let tip: { title: string; lines: string[] } | null = null;
-  if (hover && !shelf) {
-    if (hover.target.kind === "jukebox") {
-      tip = { title: "Jukebox", lines: [playing ? "Click to pause" : "Click to play"] };
-    } else {
-      const pl = onPage[hover.target.index];
-      if (pl) tip = { title: pl.name, lines: [`${pl.trackCount} song${pl.trackCount === 1 ? "" : "s"}`] };
-      else if (ready) tip = { title: "Empty Bookshelf", lines: [] };
-      else tip = { title: "Bookshelf", lines: statusLines(library.status, library.error) };
-    }
-  }
-  const box = portal.current?.getBoundingClientRect();
-
-  const chat = chatMessage(library.status, library.error);
+  const props: PlayerProps = { open, state, error, library, shelf, onAction, onShelfClick, onCloseShelf, onPlay };
+  const style = mode.scenic ? "scenic" : "standard";
 
   return (
-    <div className={`drawer drawer--${direction}`}>
+    <div className={`drawer drawer--${direction} drawer--${style}`}>
       <div className={`sheet${open ? " is-open" : ""}`}>
-        <div
-          className="portal"
-          ref={portal}
-          style={{ "--gui-zoom": zoom } as React.CSSProperties}
-          onPointerMove={() => wakeHud()}
-          onPointerLeave={() => wakeHud(600)}
-        >
-          <WorldView
-            active={open}
-            playing={playing}
-            artworkUrl={state?.artworkUrl ?? ""}
-            shelves={shelves}
-            onHover={setHover}
-            onClick={onWorldClick}
-          />
-          <Hud state={state} error={error} onAction={act} visible={hudVisible && !shelf} />
-          {chat && <div className="chat">{chat}</div>}
-
-          {pages > 1 && !shelf && (
-            <div className={`pager${hudVisible ? "" : " is-idle"}`}>
-              <button className="mc-gui-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-                &lt;
-              </button>
-              <span className="pager__label">
-                {currentPage + 1}/{pages}
-              </span>
-              <button className="mc-gui-button" disabled={currentPage === pages - 1} onClick={() => setPage(currentPage + 1)}>
-                &gt;
-              </button>
-            </div>
-          )}
-
-          {tip && hover && box && (
-            <Tooltip title={tip.title} lines={tip.lines} style={tooltipStyle(hover.x, hover.y, box.width, box.height)} />
-          )}
-
-          {shelf && (
-            <ShelfView
-              playlist={shelf}
-              currentTrackUri={state?.trackId || null}
-              onClose={() => {
-                play(SOUNDS.click, 0.5);
-                setShelf(null);
-              }}
-              onPlay={playTrack}
-            />
-          )}
-        </div>
+        {/* The 3D world is only built while it's showing. */}
+        {mode.scenic ? <ScenicPlayer {...props} /> : <StandardPlayer {...props} />}
       </div>
     </div>
   );
-}
-
-function statusLines(status: string, error: string | null): string[] {
-  switch (status) {
-    case "loggedOut":
-      return ["Click to connect Spotify"];
-    case "loggingIn":
-      return ["Finish logging in in your browser"];
-    case "loading":
-      return ["Loading your playlists…"];
-    case "error":
-      return [error ?? "Something went wrong", "Click to try again"];
-    default:
-      return [];
-  }
-}
-
-/** Status shown like a chat message in the corner. */
-function chatMessage(status: string, error: string | null): string | null {
-  if (status === "loggedOut") return "Click a bookshelf to connect Spotify";
-  if (status === "loggingIn") return "Log in to Spotify in your browser…";
-  if (status === "error") return error ?? "Something went wrong";
-  return null;
 }

@@ -1,4 +1,8 @@
-/** Minecraft's purple-bordered item tooltip. */
+/**
+ * Minecraft's purple-bordered item tooltip. With a style it's placed by the
+ * caller (following the mouse); without one, the standard player shows it when
+ * its parent is hovered.
+ */
 export function Tooltip({
   title,
   lines = [],
@@ -12,7 +16,7 @@ export function Tooltip({
   style?: React.CSSProperties;
 }) {
   return (
-    <div className="mc-tooltip" role="tooltip" style={style}>
+    <div className={`mc-tooltip${style ? " mc-tooltip--float" : ""}`} role="tooltip" style={style}>
       <div className={`mc-tooltip__title${rare ? " is-rare" : ""}`}>{title}</div>
       {lines.map((l) => (
         <div key={l} className="mc-tooltip__line">
