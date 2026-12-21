@@ -470,11 +470,17 @@ export function WorldView({ active, playing, artworkUrl, shelves, onHover, onCli
         observer.observe(canvas);
         engine.resize(canvas.clientWidth, canvas.clientHeight);
         void refreshGeometry(true);
+        let dpr = window.devicePixelRatio;
         const loop = (now: number) => {
           raf = requestAnimationFrame(loop);
           const dt = Math.min(0.1, (now - last) / 1000);
           last = now;
           if (!props.current.active) return;
+          // Moved to a display with different scaling (its size in points didn't change).
+          if (window.devicePixelRatio !== dpr) {
+            dpr = window.devicePixelRatio;
+            engine.resize(canvas.clientWidth, canvas.clientHeight);
+          }
           pollCursor(now);
           if (geometry) {
             const s = slantFor(geometry, rect, head.update(geometry, rect, dt, now));

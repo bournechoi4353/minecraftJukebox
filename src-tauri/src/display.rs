@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn CGEventCreate(source: *const std::ffi::c_void) -> *mut std::ffi::c_void;
     /// Global points, top-left origin.
     fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CGPoint;
+    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
 }
 
 #[cfg(target_os = "macos")]
@@ -130,4 +131,18 @@ pub fn cursor_in_panel(window: WebviewWindow) -> Option<(f64, f64)> {
 #[tauri::command]
 pub fn cursor_in_panel(_window: WebviewWindow) -> Option<(f64, f64)> {
     None
+}
+
+/// Is the left mouse button held down right now? (Tells your drags apart from
+/// macOS moving a window itself, e.g. when a display goes to sleep.)
+#[cfg(target_os = "macos")]
+pub fn mouse_down() -> bool {
+    // kCGEventSourceStateCombinedSessionState = 0, kCGMouseButtonLeft = 0.
+    // SAFETY: a plain query with no pointers.
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn mouse_down() -> bool {
+    false
 }

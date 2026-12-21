@@ -4,7 +4,7 @@ import { LAYOUT } from "../world/world";
 import type { PlayerProps } from "./Panel";
 import { ShelfView } from "./ShelfView";
 import { Hud } from "./Hud";
-import { guiZoom, Tooltip, tooltipStyle } from "./Tooltip";
+import { guiZoom, guiZoomFor, Tooltip, tooltipStyle } from "./Tooltip";
 
 const SHELVES_PER_PAGE = LAYOUT.shelves.length;
 /** How long the HUD stays up after the mouse stops moving. */
@@ -33,11 +33,15 @@ export function ScenicPlayer({ open, state, error, library, shelf, onAction, onS
     if (open) wakeHud();
   }, [open, wakeHud]);
 
+  // The GUI scale follows the panel's real size. (Reading it once and then
+  // waiting for "resize" events could miss the panel growing to full screen,
+  // e.g. on waking from sleep, and leave the GUI at a quarter of its size.)
   useEffect(() => {
-    const onResize = () => setZoom(guiZoom());
-    window.addEventListener("resize", onResize);
+    const el = portal.current;
+    const observer = el ? new ResizeObserver(() => setZoom(guiZoomFor(el.clientWidth, el.clientHeight))) : null;
+    if (el) observer!.observe(el);
     return () => {
-      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
       window.clearTimeout(hudTimer.current);
     };
   }, []);

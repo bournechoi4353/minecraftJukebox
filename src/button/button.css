@@ -1,10 +1,16 @@
 /*
-  The oak button item render (84x82), shown at 42x41 so it is pixel-exact on
-  Retina screens.
+  An oak button sticking out of your screen, seen from the front.
 
-  Pressing it: the picture slides down but stays clipped to the button's
-  original outline (the mask). The top surface drops and the sides get
-  shorter, so the button looks pushed in, like the in-game button.
+  It's a real 3D box (CSS perspective). Its front is the 6x4 patch of the oak
+  planks texture the game's button model uses (u 5–11, v 6–10), one texel =
+  8 px, and it stands out 2 texels from the screen like the game's button. The
+  button hangs near the top of the screen, above your eye line, so you see a
+  little of its underside, narrowing back toward the screen, and it throws a
+  shadow onto the screen below it.
+
+  Pressing it pushes it in by a texel, as in the game: the face moves back
+  (smaller, and sinking toward your eye line), the underside shortens, and the
+  shadow tightens.
 */
 
 .stage {
@@ -14,42 +20,89 @@
 }
 
 .oak-button {
-  --w: 42px;
-  --h: 41px;
-  --travel: 5px;
-  --art: url("/textures/render/oak_button_item.png");
+  --texel: 8px;
+  /* How far the button stands out of the screen, and how far it's pushed in. */
+  --out: calc(2 * var(--texel));
+  --push: 0px;
 
   position: absolute;
-  left: calc(50% - var(--w) / 2);
+  left: calc(50% - 3 * var(--texel));
   top: 4px;
-  width: var(--w);
-  height: var(--h);
-  filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, 0.5));
+  width: calc(6 * var(--texel));
+  height: calc(4 * var(--texel));
+  /* Your eye: centred, a little below the button. */
+  perspective: 120px;
+  perspective-origin: 50% 96px;
   cursor: pointer;
 }
 
-.oak-button__clip {
+.oak-button.is-pressed {
+  --push: var(--texel);
+}
+
+/* Its shadow on the screen (the plane it sticks out of). */
+.oak-button__shadow {
+  position: absolute;
+  inset: 0;
+  transform: translateZ(calc(-1 * var(--out)));
+  box-shadow: 0 7px 4px rgba(0, 0, 0, 0.42);
+  transition: box-shadow 50ms ease-out;
+}
+
+.oak-button.is-pressed .oak-button__shadow {
+  box-shadow: 0 3px 3px rgba(0, 0, 0, 0.42);
+}
+
+.oak-button__box {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: translateZ(calc(-1 * var(--push)));
+  transition: transform 50ms ease-out;
+}
+
+.oak-button__front,
+.oak-button__bottom {
+  position: absolute;
+  left: 0;
   width: 100%;
-  height: 100%;
-  -webkit-mask: var(--art) 0 0 / 100% 100% no-repeat;
-  mask: var(--art) 0 0 / 100% 100% no-repeat;
-}
-
-.oak-button__img {
-  display: block;
-  width: var(--w);
-  height: var(--h);
   image-rendering: pixelated;
-  transition:
-    transform 45ms steps(2, end),
-    filter 80ms;
+  background-image: url("/textures/block/oak_planks.png");
+  background-size: calc(16 * var(--texel)) calc(16 * var(--texel));
 }
 
-.oak-button:hover .oak-button__img {
-  filter: brightness(1.08);
+.oak-button__front {
+  top: 0;
+  height: 100%;
+  background-position: calc(-5 * var(--texel)) calc(-6 * var(--texel));
 }
 
-.oak-button.is-pressed .oak-button__img {
-  transform: translateY(var(--travel));
-  filter: brightness(0.9);
+/* The underside: hinged on the front's bottom edge, reaching back to the screen.
+   The game shades bottom faces darker than the front. */
+.oak-button__bottom {
+  top: 100%;
+  height: calc(var(--out) - var(--push));
+  transform-origin: top;
+  transform: rotateX(-90deg);
+  background-image: linear-gradient(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.42)), url("/textures/block/oak_planks.png");
+  background-size: 100% 100%, calc(16 * var(--texel)) calc(16 * var(--texel));
+  background-position: 0 0, calc(-5 * var(--texel)) calc(-14 * var(--texel));
+  transition: height 50ms ease-out;
+}
+
+/* Hover lightens the face, pressing shades it a little (it's sunk in). */
+.oak-button__front::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  transition: background 80ms;
+}
+
+.oak-button:hover .oak-button__front::after {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.oak-button.is-pressed .oak-button__front::after {
+  background: rgba(0, 0, 0, 0.1);
 }

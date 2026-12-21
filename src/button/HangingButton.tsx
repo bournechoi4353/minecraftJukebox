@@ -5,8 +5,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { play, preload, SOUNDS } from "../lib/sound";
 import { isLoggedIn, logout } from "../lib/spotifyAuth";
 
-const OAK_BUTTON = "/textures/render/oak_button_item.png";
-
 /** Pointer travel (px) before a press turns into a drag. */
 const DRAG_THRESHOLD = 4;
 /** Keep the button visibly pushed in for at least this long on a quick click. */
@@ -36,6 +34,8 @@ export function HangingButton() {
       // Hand off to a native window drag. macOS swallows the pointerup that ends it.
       p.dragging = true;
       setPressed(false);
+      // Tell the app it's you moving the button (so it remembers the spot).
+      void invoke("button_drag_started");
       void getCurrentWindow().startDragging();
     }
   }
@@ -112,8 +112,10 @@ export function HangingButton() {
         onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
       >
-        <div className="oak-button__clip">
-          <img className="oak-button__img" src={OAK_BUTTON} alt="" draggable={false} />
+        <div className="oak-button__shadow" />
+        <div className="oak-button__box">
+          <div className="oak-button__bottom" />
+          <div className="oak-button__front" />
         </div>
       </div>
     </div>
