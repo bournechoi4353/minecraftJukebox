@@ -1,5 +1,7 @@
 # Minecraft Jukebox
 
+**[Download for macOS](https://github.com/bournechoi4353/minecraftJukebox/releases)** · [View source on GitHub](https://github.com/bournechoi4353/minecraftJukebox)
+
 A small oak Minecraft button that floats near the top of your Mac screen. Click it and a Minecraft-style player drops down to control Spotify: your playlists are bookshelves, their songs are music discs, and the jukebox plays and pauses. Click anywhere else and it closes.
 
 There are two players:
